@@ -81,7 +81,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Non-v7 ids on added lines (UUIDv7)
-        uses: SylphxAI/.github/.github/actions/identifiers@e4a5ea41cbcc87cd93914f89f0d7c3981c868bf9
+        uses: SylphxAI/.github/.github/actions/identifiers@main
 
   # Added lines send chat through Notify, never a direct chat-API host. The
   # shared action owns the host list and its allow-list; the pin is fixed here
@@ -96,7 +96,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Added lines send chat through Notify
-        uses: SylphxAI/.github/.github/actions/chat-senders@5cfd55a41435cca8e4b7caf6506faf04ca08d200
+        uses: SylphxAI/.github/.github/actions/chat-senders@main
         with:
           mode: fail
 
@@ -113,7 +113,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: SylphxAI/.github/.github/actions/needs-pass@f457f737b73350e6762f84881b4ea3fb530b8e48 # main
+      - uses: SylphxAI/.github/.github/actions/needs-pass@main
         with:
           needs: ${{ toJSON(needs) }}
           required: >-
