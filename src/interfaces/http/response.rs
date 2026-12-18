@@ -80,10 +80,14 @@ pub(crate) fn if_none_match(headers: &HeaderMap) -> Option<&str> {
 ///
 /// The emitted tag is always `"` + 16 lowercase hex digits + `"`, so the header
 /// conversion below cannot fail for any input.
-pub(crate) fn etag_header(svg: &str) -> HeaderValue {
-    let h = hash::fnv1a_64(svg.as_bytes());
+pub(crate) fn etag_header_bytes(bytes: &[u8]) -> HeaderValue {
+    let h = hash::fnv1a_64(bytes);
     let tag = format!("\"{h:016x}\"");
     HeaderValue::from_str(&tag).expect("hex digest tag is a valid header value")
+}
+
+pub(crate) fn etag_header(svg: &str) -> HeaderValue {
+    etag_header_bytes(svg.as_bytes())
 }
 
 fn cache_headers(headers: &mut HeaderMap, etag: &HeaderValue, policy: CachePolicy) {
@@ -133,7 +137,7 @@ fn security_headers(headers: &mut HeaderMap) {
 }
 
 /// Returns true when `If-None-Match` matches `etag` (exact, weak, or `*`).
-fn etag_matches(if_none_match: Option<&str>, etag: &HeaderValue) -> bool {
+pub(crate) fn etag_matches(if_none_match: Option<&str>, etag: &HeaderValue) -> bool {
     let Some(mut rest) = if_none_match.map(|s| s.trim_matches([' ', '\t'])) else {
         return false;
     };

@@ -51,7 +51,7 @@ value = "0"
 from_secret = "GITHUB_TOKEN"
 
 [env.RUST_LOG]
-value = "mark=info,tower_http=info"
+value = "mark=info"
 
 [ci]
 preview_deploys = true

@@ -7,12 +7,14 @@
 //! rule `/api` negotiates with) and everything that is not image-like keep
 //! the Mark-styled HTML 404.
 
+use std::sync::Arc;
+
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, Uri};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 
 use super::dispatch::prefers_html;
-use super::pages;
+use super::pages::PreRenderedPages;
 use crate::bootstrap::AppState;
 use crate::capabilities::live::domain::badges;
 use crate::capabilities::live::interfaces::respond_face;
@@ -136,11 +138,12 @@ fn label(path: &str) -> String {
 
 pub(super) async fn not_found(
     State(st): State<AppState>,
+    pages: Arc<PreRenderedPages>,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response {
     if !wants_badge(uri.path(), &headers) {
-        return pages::not_found(State(st)).await.into_response();
+        return pages.not_found.serve_not_found(&headers);
     }
     // A malformed styling query must not turn a badge into a 400.
     let q = Query::<MarkQuery>::try_from_uri(&uri)
@@ -151,7 +154,7 @@ pub(super) async fn not_found(
             let face = badges::unsupported(&label(uri.path()));
             respond_face(face, CachePolicy::Fallback, &st, &q, &headers)
         }
-        Err(_) => pages::not_found(State(st)).await.into_response(),
+        Err(_) => pages.not_found.serve_not_found(&headers),
     }
 }
 

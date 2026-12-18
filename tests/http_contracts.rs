@@ -879,18 +879,116 @@ async fn stats_card_reports_server_timing() {
 
 #[tokio::test]
 async fn static_html_pages_advertise_edge_cache_headers() {
-    for path in ["/", "/docs"] {
+    for path in [
+        "/",
+        "/docs",
+        "/legal/privacy",
+        "/legal/terms",
+        "/legal/acceptable-use",
+    ] {
         let (status, headers, _) = get_headers(path, None).await;
         assert_eq!(status, StatusCode::OK, "{path}");
         let cc = headers["cache-control"].to_str().unwrap();
-        assert!(
-            cc.contains("public") && cc.contains("s-maxage=3600"),
-            "{path}: {cc}"
+        assert_eq!(
+            cc, "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+            "{path}"
         );
         assert!(headers.contains_key("cdn-cache-control"), "{path}");
         assert!(
             headers.contains_key("cloudflare-cdn-cache-control"),
             "{path}"
         );
+        assert_eq!(headers["vary"], "Accept-Encoding", "{path}");
+        let etag = headers["etag"].to_str().unwrap();
+        assert!(
+            etag.starts_with('"') && etag.ends_with('"') && etag.len() == 18,
+            "{path}: strong quoted ETag expected, got {etag}"
+        );
+
+        let res304 = app(state())
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("if-none-match", etag)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res304.status(), StatusCode::NOT_MODIFIED, "{path}");
+        assert_eq!(res304.headers()["etag"], etag, "{path}");
+        assert_eq!(res304.headers()["cache-control"], cc, "{path}");
+        assert_eq!(res304.headers()["vary"], "Accept-Encoding", "{path}");
+        let body304 = res304.into_body().collect().await.unwrap().to_bytes();
+        assert!(body304.is_empty(), "{path}: 304 must have empty body");
     }
+}
+
+#[tokio::test]
+async fn static_html_pages_serve_precompressed_br_and_gzip_with_304() {
+    use std::io::Read;
+
+    let (_, _, plain) = get("/").await;
+
+    // Brotli negotiation + decompression + conditional 304
+    let res_br = app(state())
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header("accept-encoding", "gzip, deflate, br")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_br.status(), StatusCode::OK);
+    assert_eq!(res_br.headers()["content-encoding"], "br");
+    assert_eq!(res_br.headers()["vary"], "Accept-Encoding");
+    let br_etag = res_br.headers()["etag"].to_str().unwrap().to_string();
+    let br_bytes = res_br.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        br_bytes.len() < plain.len() / 3,
+        "br payload {} should be much smaller than raw {}",
+        br_bytes.len(),
+        plain.len()
+    );
+    let mut br_decoded = String::new();
+    brotli::Decompressor::new(br_bytes.as_ref(), 4096)
+        .read_to_string(&mut br_decoded)
+        .expect("valid brotli stream");
+    assert_eq!(br_decoded, plain);
+
+    let res_br_304 = app(state())
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header("accept-encoding", "br")
+                .header("if-none-match", &br_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_br_304.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(res_br_304.headers()["etag"], br_etag.as_str());
+
+    // Gzip fallback when br is rejected (q=0)
+    let res_gz = app(state())
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header("accept-encoding", "br;q=0, gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_gz.status(), StatusCode::OK);
+    assert_eq!(res_gz.headers()["content-encoding"], "gzip");
+    let gz_bytes = res_gz.into_body().collect().await.unwrap().to_bytes();
+    let mut gz_decoded = String::new();
+    flate2::read::GzDecoder::new(gz_bytes.as_ref())
+        .read_to_string(&mut gz_decoded)
+        .expect("valid gzip stream");
+    assert_eq!(gz_decoded, plain);
 }

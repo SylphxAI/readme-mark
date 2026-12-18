@@ -5,6 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::bootstrap::AppState;
@@ -113,6 +114,54 @@ fn flag(v: &Option<String>, default: bool) -> bool {
 }
 
 impl CardQuery {
+    /// Construct from already URL-decoded query pairs without re-parsing the URI query.
+    pub(crate) fn from_pairs(mut pairs: HashMap<String, String>) -> Self {
+        Self {
+            username: pairs.remove("username"),
+            user: pairs.remove("user"),
+            repo: pairs.remove("repo"),
+            theme: pairs.remove("theme"),
+            title_color: pairs.remove("title_color"),
+            text_color: pairs.remove("text_color"),
+            icon_color: pairs.remove("icon_color"),
+            bg_color: pairs.remove("bg_color"),
+            border_color: pairs.remove("border_color"),
+            hide_border: pairs.remove("hide_border"),
+            border_radius: pairs.remove("border_radius"),
+            hide: pairs.remove("hide"),
+            show_icons: pairs.remove("show_icons"),
+            hide_title: pairs.remove("hide_title"),
+            hide_rank: pairs.remove("hide_rank"),
+            hide_progress: pairs.remove("hide_progress"),
+            custom_title: pairs.remove("custom_title"),
+            card_width: pairs.remove("card_width"),
+            layout: pairs.remove("layout"),
+            langs_count: pairs.remove("langs_count"),
+            exclude_repo: pairs.remove("exclude_repo"),
+            show_owner: pairs.remove("show_owner"),
+            description_lines_count: pairs.remove("description_lines_count"),
+            background: pairs.remove("background"),
+            border: pairs.remove("border"),
+            stroke: pairs.remove("stroke"),
+            ring: pairs.remove("ring"),
+            fire: pairs.remove("fire"),
+            curr_streak_num: pairs.remove("currStreakNum"),
+            side_nums: pairs.remove("sideNums"),
+            curr_streak_label: pairs.remove("currStreakLabel"),
+            side_labels: pairs.remove("sideLabels"),
+            dates: pairs.remove("dates"),
+            column: pairs.remove("column"),
+            row: pairs.remove("row"),
+            margin_w: pairs.remove("margin-w"),
+            margin_h: pairs.remove("margin-h"),
+            no_bg: pairs.remove("no-bg"),
+            no_frame: pairs.remove("no-frame"),
+            title: pairs.remove("title"),
+            rank: pairs.remove("rank"),
+            repos: pairs.remove("repos"),
+        }
+    }
+
     fn login(&self) -> Option<String> {
         self.username
             .as_deref()

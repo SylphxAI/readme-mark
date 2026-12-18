@@ -14,6 +14,9 @@ path = "src/main.rs"
 
 [dependencies]
 axum = "0.8"
+brotli = { version = "8", default-features = false, features = ["std"] }
+bytes = "1"
+flate2 = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 tower-http = { version = "0.7", features = ["cors", "trace", "fs"] }
 serde = { version = "1", features = ["derive"] }

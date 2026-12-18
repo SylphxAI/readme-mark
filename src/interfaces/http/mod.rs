@@ -11,9 +11,11 @@ pub(crate) mod response;
 mod studio;
 mod unknown;
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Request, State};
 use axum::http::uri::PathAndQuery;
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
 use axum::response::Redirect;
 use axum::routing::get;
 use axum::Router;
@@ -93,6 +95,14 @@ pub fn app(state: AppState) -> Router {
 }
 
 fn routes(state: AppState) -> Router {
+    let pages = pages::PreRenderedPages::for_base(&state.public_base);
+    let pages_root = Arc::clone(&pages);
+    let pages_docs = Arc::clone(&pages);
+    let pages_privacy = Arc::clone(&pages);
+    let pages_terms = Arc::clone(&pages);
+    let pages_aup = Arc::clone(&pages);
+    let pages_404 = Arc::clone(&pages);
+
     Router::new()
         .route("/health", get(health::health))
         .route(
@@ -168,16 +178,39 @@ fn routes(state: AppState) -> Router {
         .route("/svg", get(live_http::star_history_handler))
         // `/` is the studio, readme-typing-svg's image path (`?lines=`), and
         // github-readme-streak-stats' (`?user=`).
-        .route("/", get(dispatch::root))
-        .route("/docs", get(|s| pages::page(s, "docs.html")))
+        .route(
+            "/",
+            get(move |st: State<AppState>, uri: Uri, hdrs: HeaderMap| {
+                dispatch::root(st, Arc::clone(&pages_root), uri, hdrs)
+            }),
+        )
+        .route(
+            "/docs",
+            get(move |hdrs: HeaderMap| {
+                let p = Arc::clone(&pages_docs);
+                async move { p.docs.serve_cached(&hdrs) }
+            }),
+        )
         .route(
             "/legal/privacy",
-            get(|s| pages::page(s, "legal-privacy.html")),
+            get(move |hdrs: HeaderMap| {
+                let p = Arc::clone(&pages_privacy);
+                async move { p.legal_privacy.serve_cached(&hdrs) }
+            }),
         )
-        .route("/legal/terms", get(|s| pages::page(s, "legal-terms.html")))
+        .route(
+            "/legal/terms",
+            get(move |hdrs: HeaderMap| {
+                let p = Arc::clone(&pages_terms);
+                async move { p.legal_terms.serve_cached(&hdrs) }
+            }),
+        )
         .route(
             "/legal/acceptable-use",
-            get(|s| pages::page(s, "legal-acceptable-use.html")),
+            get(move |hdrs: HeaderMap| {
+                let p = Arc::clone(&pages_aup);
+                async move { p.legal_acceptable_use.serve_cached(&hdrs) }
+            }),
         )
         .route(
             "/privacy",
@@ -191,7 +224,12 @@ fn routes(state: AppState) -> Router {
         // badge-like path (`unknown`), or the Mark-styled 404 page with a
         // real 404 status.
         .fallback_service(
-            ServeDir::new("static").fallback(get(unknown::not_found).with_state(state.clone())),
+            ServeDir::new("static").fallback(
+                get(move |st: State<AppState>, uri: Uri, hdrs: HeaderMap| {
+                    unknown::not_found(st, Arc::clone(&pages_404), uri, hdrs)
+                })
+                .with_state(state.clone()),
+            ),
         )
         // Public SVG GET is origin-independent (`ACAO: *`, no credentials).
         // Default CorsLayer Vary includes Origin, which splits the CDN cache
@@ -206,8 +244,8 @@ fn routes(state: AppState) -> Router {
         )
         .layer(
             TraceLayer::new_for_http()
-                .make_span_with(DefaultMakeSpan::new().level(tracing::Level::INFO))
-                .on_response(DefaultOnResponse::new().level(tracing::Level::INFO)),
+                .make_span_with(DefaultMakeSpan::new().level(tracing::Level::DEBUG))
+                .on_response(DefaultOnResponse::new().level(tracing::Level::DEBUG)),
         )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

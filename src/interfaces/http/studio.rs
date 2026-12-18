@@ -1,15 +1,20 @@
 //! Generator UI surface.
 
-use axum::extract::State;
-use axum::http::Uri;
+use axum::http::{HeaderMap, Uri};
 use axum::response::{Html, IntoResponse, Response};
 use serde::Serialize;
 
-use super::pages;
-use crate::bootstrap::AppState;
+use super::pages::PreRenderedPages;
 use crate::capabilities::mark::domain::recovery::parse_public_mark_url;
 
-pub(crate) async fn index_page(State(st): State<AppState>, uri: Uri) -> Response {
+/// Fast path for `GET /` with no query string: serves boot-time pre-rendered
+/// and pre-compressed HTML with strong `ETag` and `304 Not Modified` support.
+pub(crate) fn index_page_static(pages: &PreRenderedPages, headers: &HeaderMap) -> Response {
+    pages.index_default.serve_cached(headers)
+}
+
+/// Dynamic studio boot path for `GET /?<query>` (e.g. composer recovery links).
+pub(crate) fn index_page_dynamic(pages: &PreRenderedPages, uri: &Uri) -> Response {
     let locator = match uri.query() {
         Some(q) => format!("{}?{q}", uri.path()),
         None => uri.path().to_string(),
@@ -18,12 +23,7 @@ pub(crate) async fn index_page(State(st): State<AppState>, uri: Uri) -> Response
         Some(boot) => json_for_script(&boot),
         None => "null".to_string(),
     };
-    let html = pages::render("index.html", &st.public_base).replace("{{BOOT}}", &boot_json);
-    if uri.query().is_none() {
-        (pages::page_cache_headers(), Html(html)).into_response()
-    } else {
-        Html(html).into_response()
-    }
+    Html(pages.render_index_with_boot(&boot_json)).into_response()
 }
 
 fn json_for_script(value: &impl Serialize) -> String {
