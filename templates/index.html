@@ -26,7 +26,7 @@
   :root {
     --bg:#0B0C10; --panel:#111318; --elev:#171A21; --hover:#1D212A; --fg:#EDEFF4; --muted:#A1A7B5;
     --faint:#80879A; --line:rgba(255,255,255,0.07); --line2:rgba(255,255,255,0.12);
-    --accent:#7C83FF; --accent-ink:#0B0C10; --ok:#4ADE80; --danger:#F87171;
+    --accent:#7C83FF; --ok:#4ADE80; --danger:#F87171;
     --radius:14px; --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
     --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
     --shadow:0 1px 0 rgba(255,255,255,0.03) inset, 0 12px 32px -16px rgba(0,0,0,0.6);
@@ -35,7 +35,7 @@
   @media (prefers-color-scheme: light) {
     :root:not([data-theme="dark"]) {
       --bg:#FAFAFA; --panel:#FFFFFF; --elev:#F4F4F6; --hover:#ECECF0; --fg:#0B0C10; --muted:#52525B;
-      --faint:#6B6B75; --line:rgba(10,12,16,0.07); --line2:rgba(10,12,16,0.13); --accent:#5B63F5; --accent-ink:#FFFFFF;
+      --faint:#6B6B75; --line:rgba(10,12,16,0.07); --line2:rgba(10,12,16,0.13); --accent:#5B63F5;
       --ok:#15803D; --danger:#DC2626; --shadow:0 1px 2px rgba(10,12,16,0.04), 0 12px 32px -18px rgba(10,12,16,0.18);
       color-scheme:light;
     }
@@ -180,7 +180,6 @@
     .dock .btn { flex:1; height:44px; font-size:.875rem; }
     body { padding-bottom:76px; }
     .toast { bottom:88px; }
-    .toplinks .hide-sm { display:none; }
   }
 </style>
 </head>
