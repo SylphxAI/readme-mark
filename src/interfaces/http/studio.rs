@@ -19,7 +19,13 @@ pub(crate) async fn index_page(State(st): State<AppState>, uri: Uri) -> Response
         None => "null".to_string(),
     };
     let html = pages::render("index.html", &st.public_base).replace("{{BOOT}}", &boot_json);
-    Html(html).into_response()
+    // Query strings can contain user-provided studio state. Only share the bare home page.
+    let cache = if uri.path() == "/" && uri.query().is_none() {
+        "public, max-age=0, s-maxage=300, stale-while-revalidate=60"
+    } else {
+        "private, no-store"
+    };
+    ([(axum::http::header::CACHE_CONTROL, cache)], Html(html)).into_response()
 }
 
 fn json_for_script(value: &impl Serialize) -> String {

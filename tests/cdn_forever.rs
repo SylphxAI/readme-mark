@@ -222,3 +222,14 @@ async fn conditional_images_compare_whole_quoted_validators() {
         }
     }
 }
+
+#[tokio::test]
+async fn only_bare_studio_is_shared() {
+    let (status, home, _) = get("/", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(hdr(&home, "cache-control").contains("s-maxage=300"));
+    assert!(!home.contains_key("set-cookie"));
+    let (status, studio, _) = get("/?title=personal", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(hdr(&studio, "cache-control"), "private, no-store");
+}

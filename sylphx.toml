@@ -20,7 +20,8 @@ graceful_shutdown = 15
 name = "web"
 instance_type = "nano"
 port = 8787
-# Serverless-first: dens STZ after public /health 200.
+min_instances = 1
+scale_to_zero = false
 path_prefixes = ["/", "/api", "/badge", "/health"]
 watch_paths = [
   "src/**",
