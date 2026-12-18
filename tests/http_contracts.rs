@@ -876,3 +876,21 @@ async fn stats_card_reports_server_timing() {
         );
     }
 }
+
+#[tokio::test]
+async fn static_html_pages_advertise_edge_cache_headers() {
+    for path in ["/", "/docs"] {
+        let (status, headers, _) = get_headers(path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let cc = headers["cache-control"].to_str().unwrap();
+        assert!(
+            cc.contains("public") && cc.contains("s-maxage=3600"),
+            "{path}: {cc}"
+        );
+        assert!(headers.contains_key("cdn-cache-control"), "{path}");
+        assert!(
+            headers.contains_key("cloudflare-cdn-cache-control"),
+            "{path}"
+        );
+    }
+}

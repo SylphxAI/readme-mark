@@ -19,7 +19,11 @@ pub(crate) async fn index_page(State(st): State<AppState>, uri: Uri) -> Response
         None => "null".to_string(),
     };
     let html = pages::render("index.html", &st.public_base).replace("{{BOOT}}", &boot_json);
-    Html(html).into_response()
+    if uri.query().is_none() {
+        (pages::page_cache_headers(), Html(html)).into_response()
+    } else {
+        Html(html).into_response()
+    }
 }
 
 fn json_for_script(value: &impl Serialize) -> String {
