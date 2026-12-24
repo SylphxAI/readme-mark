@@ -732,12 +732,14 @@ name = "mark"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "brotli",
  "bytes",
  "flate2",
  "http-body-util",
  "moka",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "tokio",

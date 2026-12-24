@@ -664,6 +664,65 @@ async fn get_headers(
 }
 
 #[tokio::test]
+async fn sign_in_is_optional_and_only_hands_off_to_platform() {
+    for path in ["/login", "/sign-in", "/login?next=https://example.org"] {
+        let (status, headers, _) = get_headers(path, None).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(headers["location"], "https://sylphx.com/login");
+        assert!(!headers.contains_key("set-cookie"));
+    }
+}
+
+#[tokio::test]
+async fn public_policy_tracks_the_representation_not_the_path() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ring::digest::{digest, SHA256};
+
+    for path in [
+        "/",
+        "/?form=hero&text=Hi",
+        "/?lines=Hi",
+        "/favicon.svg",
+        "/docs",
+        "/legal/privacy",
+        "/no-such-page",
+    ] {
+        let (_, headers, body) = get_headers(path, None).await;
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert!(headers["strict-transport-security"]
+            .to_str()
+            .unwrap()
+            .starts_with("max-age=31536000"));
+        let csp = headers["content-security-policy"].to_str().unwrap();
+        if headers["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("image/")
+        {
+            assert!(csp.contains("script-src 'none'"));
+            assert_eq!(headers["cross-origin-resource-policy"], "cross-origin");
+            assert_eq!(headers["access-control-allow-origin"], "*");
+            continue;
+        }
+        assert!(csp.contains("frame-ancestors 'none'"));
+        if path == "/" || path.starts_with("/?form=") {
+            assert!(body.contains(r#"href="/login">Sign in</a>"#));
+            let js = body
+                .split_once("<script>")
+                .unwrap()
+                .1
+                .split_once("</script>")
+                .unwrap()
+                .0;
+            let hash = STANDARD.encode(digest(&SHA256, js.as_bytes()));
+            assert!(csp.contains(&format!("script-src 'sha256-{hash}';")));
+        } else {
+            assert!(csp.contains("script-src 'none'"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn every_html_page_has_the_legal_footer() {
     for (path, want) in [
         ("/", StatusCode::OK),
@@ -916,6 +975,11 @@ async fn static_html_pages_advertise_edge_cache_headers() {
             .await
             .unwrap();
         assert_eq!(res304.status(), StatusCode::NOT_MODIFIED, "{path}");
+        assert_eq!(
+            res304.headers()["content-security-policy"],
+            headers["content-security-policy"],
+            "{path}"
+        );
         assert_eq!(res304.headers()["etag"], etag, "{path}");
         assert_eq!(res304.headers()["cache-control"], cc, "{path}");
         assert_eq!(res304.headers()["vary"], "Accept-Encoding", "{path}");

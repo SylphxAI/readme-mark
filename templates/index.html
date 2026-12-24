@@ -52,6 +52,7 @@
   .brand { display:flex; align-items:center; gap:10px; font-weight:650; letter-spacing:-0.01em; font-size:1rem; text-decoration:none; }
   .toplinks { display:flex; align-items:center; gap:4px; font-size:.875rem; }
   .toplinks a { color:var(--muted); text-decoration:none; padding:8px 10px; border-radius:8px; }
+  .toplinks a[href="/login"] { color:var(--fg); border:1px solid var(--line); white-space:nowrap; }
   .toplinks a:hover { color:var(--fg); background:var(--elev); }
   .intro { padding:40px 0 28px; display:grid; gap:14px; max-width:760px; }
   .intro h1 { margin:0; font-size:clamp(2rem, 5vw, 3.25rem); letter-spacing:-0.04em; line-height:1.04; font-weight:700; text-wrap:balance; }
@@ -180,7 +181,7 @@
     .dock .btn { flex:1; height:44px; font-size:.875rem; }
     body { padding-bottom:76px; }
     .toast { bottom:88px; }
-    .toplinks .hide-sm { display:none; }
+    .toplinks a { padding-inline:6px; }
   }
 </style>
 </head>
@@ -194,6 +195,7 @@
     <nav class="toplinks">
       <a href="/docs">Docs</a>
       <a href="https://github.com/SylphxAI/readme-mark">GitHub</a>
+      <a href="/login">Sign in</a>
     </nav>
   </header>
 

@@ -110,7 +110,32 @@ fn cache_headers(headers: &mut HeaderMap, etag: &HeaderValue, policy: CachePolic
     headers.insert(header::ETAG, etag.clone());
 }
 
-fn security_headers(headers: &mut HeaderMap) {
+/// Shared origin floor, including redirects, static files and errors. Pages
+/// provide their own CSP; never replace it on conditional responses.
+pub(super) async fn protect(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(
+        header::STRICT_TRANSPORT_SECURITY,
+        HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if headers
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"image/"))
+    {
+        image_headers(headers);
+    }
+    response
+}
+
+fn image_headers(headers: &mut HeaderMap) {
     headers.insert(
         header::HeaderName::from_static("access-control-allow-origin"),
         HeaderValue::from_static("*"),
@@ -129,10 +154,6 @@ fn security_headers(headers: &mut HeaderMap) {
         HeaderValue::from_static(
             "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'",
         ),
-    );
-    headers.insert(
-        header::HeaderName::from_static("x-content-type-options"),
-        HeaderValue::from_static("nosniff"),
     );
 }
 
@@ -189,8 +210,7 @@ pub(crate) fn etag_matches(if_none_match: Option<&str>, etag: &HeaderValue) -> b
 /// `if_none_match` is the raw `If-None-Match` request header value, if any.
 /// On match returns `304 Not Modified` with the same cache/ETag headers and
 /// no body (HIT-equivalent verifiable without a CDN); otherwise `200` with
-/// identical bytes. Security headers (CSP/nosniff/CORP) are preserved on 200;
-/// 304 carries cache + ETag per RFC 7232 (no body, no content-type).
+/// identical bytes. 304 preserves the image policy without a Content-Type.
 ///
 /// Static SVG bodies are immutable by URL contract (`MARK-CDN`); live routes
 /// use [`svg_response_cached`] with their own policy.
@@ -209,6 +229,7 @@ pub(crate) fn svg_response_cached(
     if etag_matches(if_none_match, &etag) {
         let mut headers = HeaderMap::new();
         cache_headers(&mut headers, &etag, policy);
+        image_headers(&mut headers);
         return (StatusCode::NOT_MODIFIED, headers).into_response();
     }
     let mut headers = HeaderMap::new();
@@ -217,7 +238,6 @@ pub(crate) fn svg_response_cached(
         HeaderValue::from_static("image/svg+xml; charset=utf-8"),
     );
     cache_headers(&mut headers, &etag, policy);
-    security_headers(&mut headers);
     (headers, svg.to_string()).into_response()
 }
 
