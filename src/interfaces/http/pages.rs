@@ -9,9 +9,11 @@ use std::sync::{Arc, OnceLock, RwLock};
 use axum::body::Body;
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use bytes::Bytes;
 use flate2::write::GzEncoder;
 use flate2::Compression;
+use ring::digest::{digest, SHA256};
 
 use super::response::{etag_header_bytes, etag_matches, if_none_match};
 
@@ -27,6 +29,27 @@ const PAGE_CACHE_CONTROL: &str = "public, max-age=300, s-maxage=3600, stale-whil
 const PAGE_CDN_CACHE_CONTROL: &str = "public, max-age=3600, stale-while-revalidate=86400";
 const HTML_CONTENT_TYPE: HeaderValue = HeaderValue::from_static("text/html; charset=utf-8");
 const VARY_ACCEPT_ENCODING: HeaderValue = HeaderValue::from_static("Accept-Encoding");
+
+// Allow only the studio's exact inline program, including the escaped boot
+// JSON. Hash the uncompressed page once at boot (or per recovery link).
+pub(super) fn page_csp(html: &str) -> HeaderValue {
+    let script = html
+        .split_once("<script>")
+        .and_then(|(_, s)| s.split_once("</script>"));
+    let source = match script {
+        Some((js, _)) => format!(
+            "'sha256-{}'",
+            STANDARD.encode(digest(&SHA256, js.as_bytes()))
+        ),
+        None => "'none'".to_string(),
+    };
+    HeaderValue::from_str(&format!(
+        "default-src 'none'; script-src {source}; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' https://mark.sylphx.com; connect-src 'self' https://mark.sylphx.com; \
+         object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ))
+    .expect("base64 digest is header safe")
+}
 
 /// Content-coding negotiated from `Accept-Encoding`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +112,7 @@ impl Encoding {
 
 /// One static HTML page pre-compressed in all wire encodings with strong ETags.
 pub(crate) struct PreRenderedPage {
+    csp: HeaderValue,
     identity: Bytes,
     gzip: Bytes,
     br: Bytes,
@@ -99,6 +123,7 @@ pub(crate) struct PreRenderedPage {
 
 impl PreRenderedPage {
     fn from_html(html: String) -> Self {
+        let csp = page_csp(&html);
         let raw = html.into_bytes();
         let gzip_bytes = compress_gzip(&raw);
         let br_bytes = compress_brotli(&raw);
@@ -108,6 +133,7 @@ impl PreRenderedPage {
         let etag_br = etag_header_bytes(&br_bytes);
 
         Self {
+            csp,
             identity: Bytes::from(raw),
             gzip: Bytes::from(gzip_bytes),
             br: Bytes::from(br_bytes),
@@ -142,6 +168,7 @@ impl PreRenderedPage {
         let mut headers = page_cache_headers();
         headers.insert(header::ETAG, etag.clone());
         headers.insert(header::VARY, VARY_ACCEPT_ENCODING);
+        headers.insert(header::CONTENT_SECURITY_POLICY, self.csp.clone());
 
         if etag_matches(if_none_match(req_headers), etag) {
             return (StatusCode::NOT_MODIFIED, headers).into_response();
@@ -162,6 +189,7 @@ impl PreRenderedPage {
         let mut headers = HeaderMap::new();
         headers.insert(header::CONTENT_TYPE, HTML_CONTENT_TYPE);
         headers.insert(header::VARY, VARY_ACCEPT_ENCODING);
+        headers.insert(header::CONTENT_SECURITY_POLICY, self.csp.clone());
         if let Some(ce) = content_encoding {
             headers.insert(header::CONTENT_ENCODING, ce);
         }

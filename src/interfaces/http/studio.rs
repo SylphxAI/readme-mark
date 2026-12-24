@@ -1,10 +1,10 @@
 //! Generator UI surface.
 
-use axum::http::{HeaderMap, Uri};
+use axum::http::{header, HeaderMap, Uri};
 use axum::response::{Html, IntoResponse, Response};
 use serde::Serialize;
 
-use super::pages::PreRenderedPages;
+use super::pages::{page_csp, PreRenderedPages};
 use crate::capabilities::mark::domain::recovery::parse_public_mark_url;
 
 /// Fast path for `GET /` with no query string: serves boot-time pre-rendered
@@ -23,7 +23,12 @@ pub(crate) fn index_page_dynamic(pages: &PreRenderedPages, uri: &Uri) -> Respons
         Some(boot) => json_for_script(&boot),
         None => "null".to_string(),
     };
-    Html(pages.render_index_with_boot(&boot_json)).into_response()
+    let html = pages.render_index_with_boot(&boot_json);
+    (
+        [(header::CONTENT_SECURITY_POLICY, page_csp(&html))],
+        Html(html),
+    )
+        .into_response()
 }
 
 fn json_for_script(value: &impl Serialize) -> String {

@@ -92,6 +92,12 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .fallback_service(routes(state))
         .layer(axum::middleware::map_request(rewrite_svg_suffix))
+        .layer(axum::middleware::map_response(response::protect))
+}
+
+// Mark is public. Hand off only explicit account navigation, never URL inputs.
+async fn sign_in() -> Redirect {
+    Redirect::to("https://sylphx.com/login")
 }
 
 fn routes(state: AppState) -> Router {
@@ -104,6 +110,8 @@ fn routes(state: AppState) -> Router {
     let pages_404 = Arc::clone(&pages);
 
     Router::new()
+        .route("/login", get(sign_in))
+        .route("/sign-in", get(sign_in))
         .route("/health", get(health::health))
         .route(
             "/llms.txt",

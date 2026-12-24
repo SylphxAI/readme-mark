@@ -13,6 +13,8 @@ name = "mark"
 path = "src/main.rs"
 
 [dependencies]
+base64 = "0.22"
+ring = "0.17"
 axum = "0.8"
 brotli = { version = "8", default-features = false, features = ["std"] }
 bytes = "1"
