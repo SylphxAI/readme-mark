@@ -53,6 +53,11 @@ from_secret = "GITHUB_TOKEN"
 [env.RUST_LOG]
 value = "mark=info"
 
+[[domains]]
+hostname = "mark.sylphx.com"
+service = "web"
+cache = "origin"
+
 [ci]
 preview_deploys = true
 pr_comment = true
