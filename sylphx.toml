@@ -1,6 +1,6 @@
 # Release promotion 2026-12-18: promote bfb6c2da (boot-time pre-rendered/pre-compressed HTML + ETag 304) to production.
 # Origin immutable headers are Mark's write; live edge HIT on /api/v1/mark* + /badge/* is Apps (SaaS Custom Hostname + Cache Rule).
-version = "1"
+version = "2"
 
 [project]
 name = "Mark"
@@ -16,12 +16,10 @@ health_check_path = "/health"
 strategy = "rolling"
 graceful_shutdown = 15
 
-[[services]]
-name = "web"
+[services.web]
 instance_type = "nano"
 port = 8787
 # Serverless-first: dens STZ after public /health 200.
-path_prefixes = ["/", "/api", "/badge", "/health"]
 watch_paths = [
   "src/**",
   "data/**",
@@ -33,7 +31,7 @@ watch_paths = [
   "sylphx.toml",
 ]
 
-[services.health]
+[services.web.health]
 mode = "http"
 path = "/health"
 
@@ -55,8 +53,16 @@ value = "mark=info"
 
 [[domains]]
 hostname = "mark.sylphx.com"
-service = "web"
 cache = "origin"
+
+[[routes]]
+host = "mark.sylphx.com"
+prefix = "/"
+service = "web"
+
+[[routes]]
+prefix = "/"
+service = "web"
 
 [ci]
 preview_deploys = true
