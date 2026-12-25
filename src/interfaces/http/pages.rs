@@ -303,11 +303,10 @@ pub(crate) fn page_cache_headers() -> HeaderMap {
         header::CACHE_CONTROL,
         HeaderValue::from_static(PAGE_CACHE_CONTROL),
     );
-    let edge = HeaderValue::from_static(PAGE_CDN_CACHE_CONTROL);
-    headers.insert(HeaderName::from_static("cdn-cache-control"), edge.clone());
+    // The tenant cache refuses provider-specific overrides of CDN-Cache-Control.
     headers.insert(
-        HeaderName::from_static("cloudflare-cdn-cache-control"),
-        edge,
+        HeaderName::from_static("cdn-cache-control"),
+        HeaderValue::from_static(PAGE_CDN_CACHE_CONTROL),
     );
     headers
 }

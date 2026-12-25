@@ -952,9 +952,12 @@ async fn static_html_pages_advertise_edge_cache_headers() {
             cc, "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
             "{path}"
         );
-        assert!(headers.contains_key("cdn-cache-control"), "{path}");
+        assert_eq!(
+            headers["cdn-cache-control"], "public, max-age=3600, stale-while-revalidate=86400",
+            "{path}"
+        );
         assert!(
-            headers.contains_key("cloudflare-cdn-cache-control"),
+            !headers.contains_key("cloudflare-cdn-cache-control"),
             "{path}"
         );
         assert_eq!(headers["vary"], "Accept-Encoding", "{path}");
