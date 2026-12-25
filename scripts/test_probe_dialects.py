@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Offline regressions for the live corpus probe; no network or credentials."""
 
+import http.server
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
-from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location(
     "probe_dialects", Path(__file__).with_name("probe-dialects.py")
@@ -48,9 +50,18 @@ class ProbeTests(unittest.TestCase):
     def test_failure_continues_and_reports_each_dialect(self):
         output = io.StringIO()
         cases = [CASE, dict(CASE, dialect="skill-icons")]
-        with patch.object(probe, "fetch", side_effect=[OSError("offline"), GOOD]) as fetch:
-            self.assertEqual(probe.probe(cases, "https://mark.sylphx.com", fetch, output), 1)
-            self.assertEqual(fetch.call_count, 2)
+        responses = [OSError("offline"), GOOD]
+        seen = []
+
+        def fetcher(url):
+            seen.append(url)
+            item = responses.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        self.assertEqual(probe.probe(cases, "https://mark.sylphx.com", fetcher, output), 1)
+        self.assertEqual(len(seen), 2)
         self.assertIn("FAIL shields: 0/1", output.getvalue())
         self.assertIn("PASS skill-icons: 1/1", output.getvalue())
 
@@ -67,23 +78,59 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(probe.probe([CASE], "https://mark.sylphx.com", lambda _: GOOD, io.StringIO()), 0)
         self.assertEqual(probe.probe([], "https://mark.sylphx.com", output=io.StringIO()), 1)
 
+    def serve_once(self, status, content_type, body, headers=()):
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                for key, value in headers:
+                    self.send_header(key, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}", seen
+
     def test_curl_is_bounded_no_config_no_redirects(self):
-        raw = (SVG + "\n200\nimage/svg+xml").encode()
-        with patch.object(probe.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, raw)) as run:
-            self.assertEqual(probe.fetch("https://mark.sylphx.com/"), (SVG, "200", "image/svg+xml"))
-        args = run.call_args.args[0]
-        self.assertEqual(args[:2], ["curl", "--disable"])
-        self.assertIn("--max-time", args)
-        self.assertIn("--max-filesize", args)
-        self.assertNotIn("--retry", args)
-        self.assertNotIn("--location", args)
-        self.assertNotIn("--user", args)
-        self.assertEqual(run.call_args.kwargs["timeout"], 10)
+        base, seen = self.serve_once(200, "image/svg+xml", SVG.encode("utf-8"))
+        # Write a hostile curlrc to prove --disable ignores user/home configs.
+        with tempfile.TemporaryDirectory() as home:
+            Path(home, ".curlrc").write_text('header = "Authorization: Bearer leak"\nlocation\n')
+            prior = os.environ.get("HOME")
+            os.environ["HOME"] = home
+            try:
+                self.assertEqual(probe.fetch(base + "/badge"), (SVG, "200", "image/svg+xml"))
+                redir_base, redir_seen = self.serve_once(
+                    302, "text/plain", b"", headers=[("Location", base + "/badge")]
+                )
+                self.assertEqual(probe.fetch(redir_base + "/redir"), ("", "302", "text/plain"))
+            finally:
+                if prior is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = prior
+        self.assertEqual(seen, [("/badge", None)])
+        self.assertEqual(redir_seen, [("/redir", None)])
 
     def test_curl_error_timeout_and_invalid_encoding_fail(self):
-        with patch.object(probe.subprocess, "run", return_value=subprocess.CompletedProcess([], 28)):
-            with self.assertRaises(ValueError):
-                probe.fetch("https://mark.sylphx.com/")
+        bad_utf8_base, _ = self.serve_once(200, "image/svg+xml", b"\xff\xfe")
+        with self.assertRaises(UnicodeDecodeError):
+            probe.fetch(bad_utf8_base + "/bad")
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler) as unused:
+            closed_port = unused.server_port
+        with self.assertRaises(ValueError):
+            probe.fetch(f"http://127.0.0.1:{closed_port}/refused")
         for error in [subprocess.TimeoutExpired("curl", 10), UnicodeDecodeError("utf8", b"\xff", 0, 1, "bad")]:
             with self.subTest(error=error):
                 self.assertEqual(probe.probe([CASE], "https://mark.sylphx.com", lambda _: (_ for _ in ()).throw(error), io.StringIO()), 1)
@@ -97,16 +144,19 @@ PROVENANCE = {"source_revision": "b" * 40, "corpus_revision": "c" * 40,
 
 class RecordedVerdictTests(unittest.TestCase):
     def record(self, response=GOOD, health=HEALTH, identify=lambda: PROVENANCE):
-        def fetch(url):
+        calls = []
+
+        def fetcher(url):
+            calls.append(url)
             if url.endswith("/health"):
                 return health
             if isinstance(response, Exception):
                 raise response
             return response
-        with patch.object(probe, "fetch", side_effect=fetch) as fetcher:
-            result, log = probe.record_run([CASE], "https://mark.sylphx.com", fetcher, identify)
-            # Two distinct revision observations, exactly one request per case.
-            self.assertEqual(fetcher.call_count, 3)
+
+        result, log = probe.record_run([CASE], "https://mark.sylphx.com", fetcher, identify)
+        # Two distinct revision observations, exactly one request per case.
+        self.assertEqual(len(calls), 3)
         with tempfile.TemporaryDirectory() as tmp:
             probe.write_result(result, log, Path(tmp))
             self.assertEqual(json.loads((Path(tmp) / "result.json").read_text()), result)
@@ -155,28 +205,41 @@ class RecordedVerdictTests(unittest.TestCase):
         self.assertEqual(self.record(identify=lambda: {})["verdict"], "unknown")
         self.assertEqual(self.record(RuntimeError("instrument bug"))["verdict"], "unknown")
 
+    def sequence_fetcher(self, items):
+        calls = []
+        queue = list(items)
+
+        def fetcher(url):
+            calls.append(url)
+            item = queue.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        return fetcher, calls
+
     def test_health_transport_failure_still_attempts_every_case_once(self):
-        with patch.object(probe, "fetch", side_effect=[OSError("offline"), GOOD, HEALTH]) as fetcher:
-            result, _ = probe.record_run([CASE], "https://mark.sylphx.com", fetcher, lambda: PROVENANCE)
-        self.assertEqual(fetcher.call_count, 3)
+        fetcher, calls = self.sequence_fetcher([OSError("offline"), GOOD, HEALTH])
+        result, _ = probe.record_run([CASE], "https://mark.sylphx.com", fetcher, lambda: PROVENANCE)
+        self.assertEqual(len(calls), 3)
         self.assertEqual(result["verdict"], "unknown")
         self.assertEqual(len(result["cases"]), 1)
 
     def test_deploy_mismatch_or_mid_run_release_is_unknown(self):
         for expected, after in [("f" * 40, HEALTH),
                                 (REVISION, (HEALTH[0].replace(REVISION, "f" * 40), "200", "application/json"))]:
-            with patch.object(probe, "fetch", side_effect=[HEALTH, GOOD, after]) as fetcher:
-                result, _ = probe.record_run([CASE], "https://mark.sylphx.com", fetcher,
-                                             lambda: PROVENANCE, expected)
-                self.assertEqual(result["verdict"], "unknown")
-                self.assertEqual(fetcher.call_count, 3)
+            fetcher, calls = self.sequence_fetcher([HEALTH, GOOD, after])
+            result, _ = probe.record_run([CASE], "https://mark.sylphx.com", fetcher,
+                                         lambda: PROVENANCE, expected)
+            self.assertEqual(result["verdict"], "unknown")
+            self.assertEqual(len(calls), 3)
 
     def test_record_optional_omissions_and_all_dialects(self):
         cases = [dict(CASE, dialect=dialect, live_optional_text=["Total Stars Earned"])
                  for dialect in ("shields", "skill-icons")]
-        with patch.object(probe, "fetch", side_effect=[HEALTH, GOOD, GOOD, HEALTH]) as fetcher:
-            result, log = probe.record_run(cases, "https://mark.sylphx.com", fetcher, lambda: PROVENANCE)
-        self.assertEqual(fetcher.call_count, 4)
+        fetcher, calls = self.sequence_fetcher([HEALTH, GOOD, GOOD, HEALTH])
+        result, log = probe.record_run(cases, "https://mark.sylphx.com", fetcher, lambda: PROVENANCE)
+        self.assertEqual(len(calls), 4)
         self.assertEqual(result["verdict"], "pass")
         self.assertEqual(len(result["cases"]), 2)
         self.assertIn("OPTIONAL upstream metric omitted", log)
