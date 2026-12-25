@@ -112,6 +112,8 @@ fn routes(state: AppState) -> Router {
     Router::new()
         .route("/login", get(sign_in))
         .route("/sign-in", get(sign_in))
+        .route("/signup", get(sign_in))
+        .route("/sign-up", get(sign_in))
         .route("/health", get(health::health))
         .route(
             "/llms.txt",

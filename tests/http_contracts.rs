@@ -665,7 +665,13 @@ async fn get_headers(
 
 #[tokio::test]
 async fn sign_in_is_optional_and_only_hands_off_to_platform() {
-    for path in ["/login", "/sign-in", "/login?next=https://example.org"] {
+    for path in [
+        "/login",
+        "/sign-in",
+        "/signup",
+        "/sign-up",
+        "/login?next=https://example.org",
+    ] {
         let (status, headers, _) = get_headers(path, None).await;
         assert_eq!(status, StatusCode::SEE_OTHER);
         assert_eq!(headers["location"], "https://sylphx.com/login");
@@ -683,11 +689,15 @@ async fn public_policy_tracks_the_representation_not_the_path() {
         "/?form=hero&text=Hi",
         "/?lines=Hi",
         "/favicon.svg",
+        "/favicon.ico",
         "/docs",
         "/legal/privacy",
         "/no-such-page",
     ] {
-        let (_, headers, body) = get_headers(path, None).await;
+        let (status, headers, body) = get_headers(path, None).await;
+        if path == "/favicon.ico" {
+            assert_eq!(status, StatusCode::OK);
+        }
         assert_eq!(headers["x-content-type-options"], "nosniff");
         assert!(headers["strict-transport-security"]
             .to_str()
