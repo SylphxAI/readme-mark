@@ -1,0 +1,53 @@
+name: Silex Verify
+
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: silex-verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  silex-stage3:
+    name: silex-stage3 (<30s zero-Rust)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: SylphxAI/.github/.github/actions/setup-silex@main
+        with:
+          mode: stage3
+          app-id: ${{ vars.SYLPHX_BUILDER_APP_ID }}
+          private-key: ${{ secrets.SYLPHX_BUILDER_PRIVATE_KEY }}
+      - name: Verify zero-Rust Stage-3 compiler and tracked .sx sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          silexc --version
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '#[total]\n#[export_c]\nfn sx_probe(x: u64) -> u64 ensures { result == (x & 65535) } { x & 65535 }\n' > "$tmp/probe.sx"
+          silexc prove "$tmp/probe.sx"
+          silexc cas-hash "$tmp/probe.sx"
+          silexc wcet "$tmp/probe.sx"
+          silexc --emit=obj "$tmp/probe.sx" -o "$tmp/a.o"
+          silexc --emit=obj "$tmp/probe.sx" -o "$tmp/b.o"
+          cmp "$tmp/a.o" "$tmp/b.o"
+          count=0
+          while IFS= read -r -d '' f; do
+            count=$((count + 1))
+            silexc cas-hash "$f" >/dev/null
+          done < <(git ls-files -z '*.sx' ':!Dockerfile.sx')
+          echo "silex_stage3_ok tracked_sx=$count deterministic=true"
