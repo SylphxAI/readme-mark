@@ -13,6 +13,7 @@ name = "mark"
 path = "src/main.rs"
 
 [dependencies]
+sylphx-public-static = { path = "crates/sylphx-public-static" }
 axum = "0.8"
 brotli = { version = "8", default-features = false, features = ["std"] }
 flate2 = "1"

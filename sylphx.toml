@@ -22,6 +22,7 @@ port = 8787
 # Serverless-first: dens STZ after public /health 200.
 watch_paths = [
   "src/**",
+  "crates/**",
   "data/**",
   "static/**",
   "templates/**",
