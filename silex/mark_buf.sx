@@ -1,0 +1,237 @@
+// readme-mark/silex/mark_buf.sx — Zero-alloc byte buffer writer, SVG escaping,
+// shortest-decimal fixed-point formatting, and deterministic FNV-1a/32 + FNV-1a/64.
+
+// Writer struct (24 B at `w`): +0 ptr, +8 len, +16 cap.
+fn wb_init(w: u64, ptr: u64, cap: u64) {
+    let _ = sx_mem_store_u64(w, ptr);
+    let _ = sx_mem_store_u64(w + 8, 0);
+    let _ = sx_mem_store_u64(w + 16, cap);
+}
+
+fn wb_len(w: u64) -> u64 { sx_mem_load_u64(w + 8) }
+fn wb_ptr(w: u64) -> u64 { sx_mem_load_u64(w) }
+
+fn wb_b(w: u64, b: u64) {
+    let n = sx_mem_load_u64(w + 8);
+    let cap = sx_mem_load_u64(w + 16);
+    if n < cap {
+        mk_st_u8(sx_mem_load_u64(w) + n, b);
+        let _ = sx_mem_store_u64(w + 8, n + 1);
+    }
+}
+
+fn wb_mem(w: u64, src: u64, len: u64) {
+    let n = sx_mem_load_u64(w + 8);
+    let cap = sx_mem_load_u64(w + 16);
+    let take = if n + len <= cap { len } else { if n < cap { cap - n } else { 0 } };
+    if take > 0 {
+        mk_copy(sx_mem_load_u64(w) + n, src, take);
+        let _ = sx_mem_store_u64(w + 8, n + take);
+    }
+}
+
+fn wb_s(w: u64, s: &[u8]) {
+    let sl = s.len();
+    let n = sx_mem_load_u64(w + 8);
+    let cap = sx_mem_load_u64(w + 16);
+    let take = if n + sl <= cap { sl } else { if n < cap { cap - n } else { 0 } };
+    let dst = sx_mem_load_u64(w) + n;
+    let mut i: u64 = 0;
+    while i < take {
+        mk_st_u8(dst + i, s[i] as u64);
+        i = i + 1;
+    }
+    if take > 0 { let _ = sx_mem_store_u64(w + 8, n + take); }
+}
+
+fn wb_upper_mem(w: u64, src: u64, len: u64) {
+    let mut i: u64 = 0;
+    while i < len {
+        wb_b(w, mk_ascii_hi(mk_ld_u8(src + i)));
+        i = i + 1;
+    }
+}
+
+fn wb_lower_mem(w: u64, src: u64, len: u64) {
+    let mut i: u64 = 0;
+    while i < len {
+        wb_b(w, mk_ascii_lo(mk_ld_u8(src + i)));
+        i = i + 1;
+    }
+}
+
+fn wb_u64(w: u64, val: u64) {
+    if val == 0 { wb_b(w, 48); return; }
+    let mut digits_lo: u64 = 0;
+    let mut digits_hi: u64 = 0;
+    let mut tmp = val;
+    let mut cnt: u64 = 0;
+    while tmp > 0 && cnt < 20 {
+        let d = (tmp % 10) + 48;
+        if cnt < 8 { digits_lo = digits_lo | (d << (cnt * 8)); }
+        else if cnt < 16 { digits_hi = digits_hi | (d << ((cnt - 8) * 8)); }
+        tmp = tmp / 10;
+        cnt = cnt + 1;
+    }
+    // Fallback for >=17 digit numbers (rare)
+    if cnt > 16 {
+        let div16: u64 = 10000000000000000;
+        wb_u64(w, val / div16);
+        let rem = val % div16;
+        let mut pad: u64 = 1000000000000000;
+        while pad > 1 && rem < pad { wb_b(w, 48); pad = pad / 10; }
+        wb_u64(w, rem);
+        return;
+    }
+    let mut i = cnt;
+    while i > 0 {
+        i = i - 1;
+        let ch = if i < 8 { (digits_lo >> (i * 8)) & 255 } else { (digits_hi >> ((i - 8) * 8)) & 255 };
+        wb_b(w, ch);
+    }
+}
+
+fn wb_hex_dig(v: u64) -> u64 {
+    let x = v & 15;
+    if x < 10 { 48 + x } else { 87 + x }
+}
+
+fn wb_hex2(w: u64, b: u64) {
+    wb_b(w, wb_hex_dig(b >> 4));
+    wb_b(w, wb_hex_dig(b));
+}
+
+fn wb_hex64(w: u64, v: u64) {
+    let mut i: u64 = 16;
+    while i > 0 {
+        i = i - 1;
+        wb_b(w, wb_hex_dig(v >> (i * 4)));
+    }
+}
+
+// Shortest decimal for hundredths (e.g. 1200 -> "12", 1250 -> "12.5", 1225 -> "12.25").
+fn wb_fixed2(w: u64, v_x100: u64) {
+    let whole = v_x100 / 100;
+    let frac = v_x100 % 100;
+    wb_u64(w, whole);
+    if frac != 0 {
+        wb_b(w, 46);
+        wb_b(w, 48 + (frac / 10));
+        let ones = frac % 10;
+        if ones != 0 { wb_b(w, 48 + ones); }
+    }
+}
+
+// Format signed hundredths (bit 63 = neg sign not used; callers pass mag + neg flag).
+fn wb_sfixed2(w: u64, neg: u64, mag_x100: u64) {
+    if neg != 0 && mag_x100 != 0 { wb_b(w, 45); }
+    wb_fixed2(w, mag_x100);
+}
+
+// Format ratio `num / den` as decimal up to 16 digits matching f64 style (e.g. 0.8, 0.6666666666666666).
+fn wb_ratio(w: u64, num: u64, den: u64) {
+    if den == 0 { wb_b(w, 48); return; }
+    wb_u64(w, num / den);
+    let mut rem = num % den;
+    if rem == 0 { return; }
+    wb_b(w, 46);
+    let mut digits: u64 = 0;
+    let mut last_nz: u64 = 0;
+    let start = wb_len(w);
+    while digits < 16 && rem != 0 {
+        rem = rem * 10;
+        let q = rem / den;
+        rem = rem % den;
+        wb_b(w, 48 + q);
+        digits = digits + 1;
+        if q != 0 { last_nz = digits; }
+    }
+    let _ = sx_mem_store_u64(w + 8, start + last_nz);
+}
+
+// XML/SVG text escaping: & < > " '
+fn wb_xml_esc(w: u64, src: u64, len: u64) {
+    let mut i: u64 = 0;
+    while i < len {
+        let b = mk_ld_u8(src + i);
+        if b == 38 { wb_s(w, "&amp;".as_bytes()); }
+        else if b == 60 { wb_s(w, "&lt;".as_bytes()); }
+        else if b == 62 { wb_s(w, "&gt;".as_bytes()); }
+        else if b == 34 { wb_s(w, "&quot;".as_bytes()); }
+        else if b == 39 { wb_s(w, "&apos;".as_bytes()); }
+        else { wb_b(w, b); }
+        i = i + 1;
+    }
+}
+
+fn wb_xml_esc_upper(w: u64, src: u64, len: u64) {
+    let mut i: u64 = 0;
+    while i < len {
+        let b = mk_ascii_hi(mk_ld_u8(src + i));
+        if b == 38 { wb_s(w, "&amp;".as_bytes()); }
+        else if b == 60 { wb_s(w, "&lt;".as_bytes()); }
+        else if b == 62 { wb_s(w, "&gt;".as_bytes()); }
+        else if b == 34 { wb_s(w, "&quot;".as_bytes()); }
+        else if b == 39 { wb_s(w, "&apos;".as_bytes()); }
+        else { wb_b(w, b); }
+        i = i + 1;
+    }
+}
+
+// JSON string escaping (RFC 8259 minimal).
+fn wb_json_esc(w: u64, src: u64, len: u64) {
+    let mut i: u64 = 0;
+    while i < len {
+        let b = mk_ld_u8(src + i);
+        if b == 34 { wb_s(w, "\\\"".as_bytes()); }
+        else if b == 92 { wb_s(w, "\\\\".as_bytes()); }
+        else if b == 10 { wb_s(w, "\\n".as_bytes()); }
+        else if b == 13 { wb_s(w, "\\r".as_bytes()); }
+        else if b == 9 { wb_s(w, "\\t".as_bytes()); }
+        else if b < 32 { wb_s(w, "\\u00".as_bytes()); wb_hex2(w, b); }
+        else { wb_b(w, b); }
+        i = i + 1;
+    }
+}
+
+// FNV-1a/32 (exact match to readme-mark domain::hash::fnv1a_32).
+fn mk_fnv1a_32(ptr: u64, len: u64) -> u64 {
+    let mut h: u64 = 2166136261;
+    let mut i: u64 = 0;
+    while i < len {
+        h = (h ^ mk_ld_u8(ptr + i)) & 4294967295;
+        h = (h * 16777619) & 4294967295;
+        i = i + 1;
+    }
+    h
+}
+
+// FNV-1a/64 (exact match to readme-mark domain::hash::fnv1a_64).
+fn mk_fnv1a_64(ptr: u64, len: u64) -> u64 {
+    let mut h: u64 = 14695981039346656037; // 0xcbf29ce484222325
+    let mut i: u64 = 0;
+    while i < len {
+        h = h ^ mk_ld_u8(ptr + i);
+        h = h * 1099511628211; // 0x100000001b3 (wrapping u64)
+        i = i + 1;
+    }
+    h
+}
+
+fn mk_fnv1a_64_ci(ptr: u64, len: u64) -> u64 {
+    let mut h: u64 = 14695981039346656037;
+    let mut i: u64 = 0;
+    while i < len {
+        h = h ^ mk_ascii_lo(mk_ld_u8(ptr + i));
+        h = h * 1099511628211;
+        i = i + 1;
+    }
+    h
+}
+
+// Rounded integer div: round(num / den) for non-negative values.
+fn mk_div_round(num: u64, den: u64) -> u64 {
+    if den == 0 { return 0; }
+    (num + (den / 2)) / den
+}
+

@@ -1,0 +1,362 @@
+// readme-mark/silex/mark_routes.sx — Static assets pre-loader, full Mark route
+// dispatcher, /api/v1/catalog, live card/badge fallback surface (upstream TLS 1.3
+// delegated cleanly to craton::tls/http via silex.pkg), and unknown-path SVG vs HTML 404.
+
+const MA_INDEX: u64 = 1;
+const MA_DOCS: u64 = 2;
+const MA_PRIVACY: u64 = 3;
+const MA_TERMS: u64 = 4;
+const MA_AUP: u64 = 5;
+const MA_404: u64 = 6;
+const MA_LLMS: u64 = 7;
+const MA_ROBOTS: u64 = 8;
+const MA_SITEMAP: u64 = 9;
+const MA_CSS: u64 = 10;
+const MA_FAV_SVG: u64 = 11;
+const MA_FAV_ICO: u64 = 12;
+const MA_APPLE_PNG: u64 = 13;
+const MA_OG_PNG: u64 = 14;
+
+fn ma_load_one(ar: u64, id: u64, p1: &[u8], p2: &[u8]) {
+    let lp = ar + ST_SCRATCH + 9600;
+    let mut ptr = mk_load_asset(ar, p1, lp);
+    let mut len = sx_mem_load_u64(lp);
+    if ptr == 0 || len == 0 {
+        ptr = mk_load_asset(ar, p2, lp);
+        len = sx_mem_load_u64(lp);
+    }
+    if ptr == 0 || len == 0 { return; }
+    let cnt = sx_mem_load_u64(ar + ST_ASSET_CNT);
+    if cnt >= 32 { return; }
+    let ep = ar + ST_ASSET_TBL + cnt * 32;
+    let _ = sx_mem_store_u64(ep, id);
+    let _ = sx_mem_store_u64(ep + 8, ptr);
+    let _ = sx_mem_store_u64(ep + 16, len);
+    let _ = sx_mem_store_u64(ep + 24, mk_fnv1a_64(ptr, len));
+    let _ = sx_mem_store_u64(ar + ST_ASSET_CNT, cnt + 1);
+}
+
+fn ma_load_all(ar: u64) {
+    ma_load_one(ar, MA_INDEX, "templates/index.html".as_bytes(), "/app/templates/index.html".as_bytes());
+    ma_load_one(ar, MA_DOCS, "templates/docs.html".as_bytes(), "/app/templates/docs.html".as_bytes());
+    ma_load_one(ar, MA_PRIVACY, "templates/legal-privacy.html".as_bytes(), "/app/templates/legal-privacy.html".as_bytes());
+    ma_load_one(ar, MA_TERMS, "templates/legal-terms.html".as_bytes(), "/app/templates/legal-terms.html".as_bytes());
+    ma_load_one(ar, MA_AUP, "templates/legal-acceptable-use.html".as_bytes(), "/app/templates/legal-acceptable-use.html".as_bytes());
+    ma_load_one(ar, MA_404, "templates/404.html".as_bytes(), "/app/templates/404.html".as_bytes());
+    ma_load_one(ar, MA_LLMS, "static/llms.txt".as_bytes(), "/app/static/llms.txt".as_bytes());
+    ma_load_one(ar, MA_ROBOTS, "static/robots.txt".as_bytes(), "/app/static/robots.txt".as_bytes());
+    ma_load_one(ar, MA_SITEMAP, "static/sitemap.xml".as_bytes(), "/app/static/sitemap.xml".as_bytes());
+    ma_load_one(ar, MA_CSS, "static/site.css".as_bytes(), "/app/static/site.css".as_bytes());
+    ma_load_one(ar, MA_FAV_SVG, "static/favicon.svg".as_bytes(), "/app/static/favicon.svg".as_bytes());
+    ma_load_one(ar, MA_FAV_ICO, "static/favicon.ico".as_bytes(), "/app/static/favicon.ico".as_bytes());
+    ma_load_one(ar, MA_APPLE_PNG, "static/apple-touch-icon.png".as_bytes(), "/app/static/apple-touch-icon.png".as_bytes());
+    ma_load_one(ar, MA_OG_PNG, "static/og.png".as_bytes(), "/app/static/og.png".as_bytes());
+}
+
+fn ma_find(ar: u64, id: u64) -> u64 {
+    let cnt = sx_mem_load_u64(ar + ST_ASSET_CNT);
+    let mut i: u64 = 0;
+    while i < cnt {
+        let ep = ar + ST_ASSET_TBL + i * 32;
+        if sx_mem_load_u64(ep) == id { return ep; }
+        i = i + 1;
+    }
+    0
+}
+
+fn ma_serve_asset(ar: u64, fd: u64, rq: u64, id: u64, ctype: &[u8], is_img: u64, code: u64, reason: &[u8], cache_mode: u64) {
+    let ep = ma_find(ar, id);
+    let is_head = if sx_mem_load_u64(rq) == 2 { 1 } else { 0 };
+    let ka = sx_mem_load_u64(rq + 56);
+    if ep == 0 {
+        mh_send_resp(ar, fd, is_head, ka, 404, "Not Found".as_bytes(), "text/plain; charset=utf-8".as_bytes(), 0, 0, 0, 0, "".as_bytes(), 0, 0);
+        return;
+    }
+    let ptr = sx_mem_load_u64(ep + 8); let len = sx_mem_load_u64(ep + 16); let h = sx_mem_load_u64(ep + 24);
+    let eb = ar + ST_SCRATCH + 9640; let ew = ar + ST_SCRATCH + 9680;
+    wb_init(ew, eb, 32); wb_b(ew, 34); wb_hex64(ew, h); wb_b(ew, 34);
+    let el = wb_len(ew);
+    let inm_p = ar + ST_SCRATCH + 9712; let inm_l = ar + ST_SCRATCH + 9720;
+    if code == 200 && mh_header_get(sx_mem_load_u64(rq + 40), sx_mem_load_u64(rq + 48), "if-none-match".as_bytes(), inm_p, inm_l) == 1
+        && mh_etag_matches(ar, sx_mem_load_u64(inm_p), sx_mem_load_u64(inm_l), eb, el) == 1
+    {
+        mh_send_resp(ar, fd, is_head, ka, 304, "Not Modified".as_bytes(), "".as_bytes(), is_img, cache_mode, eb, el, "".as_bytes(), 0, 0);
+        return;
+    }
+    mh_send_resp(ar, fd, is_head, ka, code, reason, ctype, is_img, cache_mode, if code == 200 { eb } else { 0 }, if code == 200 { el } else { 0 }, "".as_bytes(), ptr, len);
+}
+
+fn mr_is_live_route(p: u64, n: u64) -> u64 {
+    if mh_match_img_pfx(p, n, "/api/v1/card".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/api/top-langs".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/api/pin".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/streak".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/trophy".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/github".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/npm".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/pub".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/packagist".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/bundlephobia".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/chrome-web-store".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/pypi".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/crates".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/docker".as_bytes()) == 1
+        || mh_match_img_pfx(p, n, "/endpoint".as_bytes()) == 1
+        || mk_eq_s(p, n, "/svg".as_bytes()) == 1
+    { 1 } else { 0 }
+}
+
+fn mr_is_badge_family(p: u64, n: u64) -> u64 {
+    if n < 2 || mk_ld_u8(p) != 47 { return 0; }
+    let sl = mk_find_byte(p + 1, n - 1, 47);
+    let fl = if sl == MK_NEG1 { n - 1 } else { sl };
+    let fp = p + 1;
+    if mk_eq_s(fp, fl, "badge".as_bytes()) == 1 || mk_eq_s(fp, fl, "github".as_bytes()) == 1
+        || mk_eq_s(fp, fl, "npm".as_bytes()) == 1 || mk_eq_s(fp, fl, "pypi".as_bytes()) == 1
+        || mk_eq_s(fp, fl, "crates".as_bytes()) == 1 || mk_eq_s(fp, fl, "docker".as_bytes()) == 1
+        || mk_eq_s(fp, fl, "pub".as_bytes()) == 1 || mk_eq_s(fp, fl, "packagist".as_bytes()) == 1
+        || mk_eq_s(fp, fl, "bundlephobia".as_bytes()) == 1 || mk_eq_s(fp, fl, "chrome-web-store".as_bytes()) == 1
+        || mk_eq_s(fp, fl, "endpoint".as_bytes()) == 1 || mk_eq_s(fp, fl, "codecov".as_bytes()) == 1
+        || mk_eq_s(fp, fl, "circleci".as_bytes()) == 1 || mk_eq_s(fp, fl, "gitlab".as_bytes()) == 1
+        || mk_eq_s(fp, fl, "discord".as_bytes()) == 1 || mk_eq_s(fp, fl, "go".as_bytes()) == 1
+        || mk_eq_s(fp, fl, "gem".as_bytes()) == 1 || mk_eq_s(fp, fl, "homebrew".as_bytes()) == 1
+        || mk_eq_s(fp, fl, "license".as_bytes()) == 1 || mk_eq_s(fp, fl, "dynamic".as_bytes()) == 1
+    { 1 } else { 0 }
+}
+
+// Per-client 60-second fixed-window abuse budget for live routes (512 open-address slots).
+fn mr_live_allow(ar: u64, client_ip: u64) -> u64 {
+    let limit = sx_mem_load_u64(ar + ST_RL_LIMIT);
+    if limit == 0 { return 1; }
+    let now = mk_mono_sec(ar);
+    let win = sx_mem_load_u64(ar + ST_RL_START_SEC);
+    let tbl = ar + MK_CACHE_OFF;
+    if now >= win + 60 {
+        mk_zero(tbl, 8192);
+        let _ = sx_mem_store_u64(ar + ST_RL_START_SEC, now);
+    }
+    let mut slot = (client_ip * 2654435761) & 511;
+    let mut p: u64 = 0;
+    while p < 512 {
+        let ep = tbl + slot * 16;
+        let ip = sx_mem_load_u64(ep);
+        let cnt = sx_mem_load_u64(ep + 8);
+        if ip == 0 {
+            let _ = sx_mem_store_u64(ep, if client_ip == 0 { 1 } else { client_ip });
+            let _ = sx_mem_store_u64(ep + 8, 1);
+            return 1;
+        }
+        if ip == (if client_ip == 0 { 1 } else { client_ip }) {
+            if cnt >= limit { return 0; }
+            let _ = sx_mem_store_u64(ep + 8, cnt + 1);
+            return 1;
+        }
+        slot = (slot + 1) & 511;
+        p = p + 1;
+    }
+    0
+}
+
+fn mr_render_status_badge(ar: u64, w: u64, lbl: &[u8], msg: &[u8], col: &[u8]) {
+    let b = ar + ST_SCRATCH + 8192;
+    let lb = ar + ST_SCRATCH + 9800; let mb = ar + ST_SCRATCH + 9864; let cb = ar + ST_SCRATCH + 9928;
+    let ll = mk_copy_slice(lb, lbl); let ml = mk_copy_slice(mb, msg); let cl = mk_copy_slice(cb, col);
+    let lcb = ar + ST_SCRATCH + 9960; let lcl = mk_copy_slice(lcb, "#555555".as_bytes());
+    let ch = ar + ST_SCRATCH + 9992; let chl = mp_css_color(ar, cb, cl, ch);
+    mk_zero(b, 192);
+    let _ = sx_mem_store_u64(b + 16, lb); let _ = sx_mem_store_u64(b + 24, ll);
+    let _ = sx_mem_store_u64(b + 32, mb); let _ = sx_mem_store_u64(b + 40, ml);
+    let _ = sx_mem_store_u64(b + 48, lcb); let _ = sx_mem_store_u64(b + 56, lcl);
+    let _ = sx_mem_store_u64(b + 64, ch); let _ = sx_mem_store_u64(b + 72, chl);
+    mb_compose(ar, w, b);
+}
+
+fn mr_handle_api_index(ar: u64, fd: u64, rq: u64) {
+    let bw = ar + ST_SCRATCH + 10048;
+    wb_init(bw, ar + MK_BODY_OFF, MK_BODY_CAP);
+    wb_s(bw, "{\"name\":\"Sylphx Mark\",\"tagline\":\"Beautiful README images from one URL.\",\"base\":\"".as_bytes());
+    wb_json_esc(bw, sx_mem_load_u64(ar + ST_BASE_P), sx_mem_load_u64(ar + ST_BASE_L));
+    wb_s(bw, "\",\"docs\":\"".as_bytes());
+    wb_json_esc(bw, sx_mem_load_u64(ar + ST_BASE_P), sx_mem_load_u64(ar + ST_BASE_L));
+    wb_s(bw, "/docs\",\"endpoints\":[\"/api/v1/mark\",\"/api/v1/mark/{form}\",\"/badge/{label}-{message}-{color}\",\"/icons?i={ids}\",\"/typing?lines={a};{b}\",\"/?lines={a};{b}\",\"/api?type={art}&text={text}\",\"/static/v1\",\"/api/v1/card/{stats|langs|streak|repo|stars}?username=\",\"/api/v1/catalog\",\"/health\"]}".as_bytes());
+    let is_head = if sx_mem_load_u64(rq) == 2 { 1 } else { 0 };
+    mh_send_resp(ar, fd, is_head, sx_mem_load_u64(rq + 56), 200, "OK".as_bytes(), "application/json; charset=utf-8".as_bytes(), 0, 0, 0, 0, "vary: Accept\r\n".as_bytes(), wb_ptr(bw), wb_len(bw));
+}
+
+fn mr_handle_catalog(ar: u64, fd: u64, rq: u64) {
+    let bw = ar + ST_SCRATCH + 10048;
+    wb_init(bw, ar + MK_BODY_OFF, MK_BODY_CAP);
+    wb_s(bw, "{\"forms\":[\"hero\",\"profile\",\"pill\",\"score\",\"strip\",\"tiles\",\"deploy\",\"typing\"],\"styles\":[\"flat\",\"flat-square\",\"plastic\",\"for-the-badge\",\"social\",\"pill\"],\"themes\":[\"dark\",\"light\",\"ocean\",\"sunset\",\"forest\",\"grape\",\"mono\",\"paper\"],\"fonts\":[\"sans\",\"mono\"],\"layouts\":[\"default\",\"left\"],\"animations\":[\"ambient\",\"fade\",\"rise\",\"type\",\"none\"],\"brand_icons\":".as_bytes());
+    wb_u64(bw, sx_mem_load_u64(ar + ST_SI_CNT));
+    wb_s(bw, ",\"skill_icons\":".as_bytes());
+    wb_u64(bw, sx_mem_load_u64(ar + ST_SKILL_CNT));
+    wb_s(bw, ",\"limits\":{\"text\":500,\"desc\":240,\"lines\":8,\"pill_label\":80,\"pill_message\":120,\"strip_icons\":60,\"tile_icons\":300,\"tile_perline\":50,\"deploy_service\":40,\"typing_lines\":32}}".as_bytes());
+    let is_head = if sx_mem_load_u64(rq) == 2 { 1 } else { 0 };
+    mh_send_resp(ar, fd, is_head, sx_mem_load_u64(rq + 56), 200, "OK".as_bytes(), "application/json; charset=utf-8".as_bytes(), 0, 0, 0, 0, "".as_bytes(), wb_ptr(bw), wb_len(bw));
+}
+
+fn mr_dispatch(ar: u64, fd: u64, rq: u64, client_ip: u64) {
+    let mid = sx_mem_load_u64(rq);
+    let is_head = if mid == 2 { 1 } else { 0 };
+    let ka = sx_mem_load_u64(rq + 56);
+    if mid == 3 {
+        mh_send_resp(ar, fd, 1, ka, 204, "No Content".as_bytes(), "".as_bytes(), 0, 0, 0, 0, "".as_bytes(), 0, 0);
+        return;
+    }
+    if mid != 1 && mid != 2 {
+        mh_send_resp(ar, fd, is_head, ka, 405, "Method Not Allowed".as_bytes(), "text/plain; charset=utf-8".as_bytes(), 0, 0, 0, 0, "".as_bytes(), 0, 0);
+        return;
+    }
+    let raw_p = sx_mem_load_u64(rq + 8);
+    let raw_l = sx_mem_load_u64(rq + 16);
+    let p = raw_p;
+    let l = mh_strip_svg_suffix(raw_p, raw_l);
+    let qp = sx_mem_load_u64(rq + 24);
+    let ql = sx_mem_load_u64(rq + 32);
+    let qtbl = ar + MK_QRY_OFF;
+    let qcnt = if ql > 0 { mc_parse_query(qp, ql, qtbl, 64, ar + MK_QRY_OFF + 4096, 65536) } else { 0 };
+    let bw = ar + ST_SCRATCH + 10048;
+    wb_init(bw, ar + MK_BODY_OFF, MK_BODY_CAP);
+    let vp = ar + ST_SCRATCH + 10080; let vl = ar + ST_SCRATCH + 10088;
+
+    // /health
+    if mk_eq_s(p, l, "/health".as_bytes()) == 1 {
+        wb_s(bw, "{\"ok\":true,\"service\":\"mark\",\"version\":\"0.1.0\",\"revision\":\"".as_bytes());
+        wb_json_esc(bw, sx_mem_load_u64(ar + ST_REV_P), sx_mem_load_u64(ar + ST_REV_L));
+        wb_s(bw, "\"}".as_bytes());
+        mh_send_resp(ar, fd, is_head, ka, 200, "OK".as_bytes(), "application/json; charset=utf-8".as_bytes(), 0, 0, 0, 0, "".as_bytes(), wb_ptr(bw), wb_len(bw));
+        return;
+    }
+    // Redirects
+    if mk_eq_s(p, l, "/login".as_bytes()) == 1 || mk_eq_s(p, l, "/sign-in".as_bytes()) == 1
+        || mk_eq_s(p, l, "/signup".as_bytes()) == 1 || mk_eq_s(p, l, "/sign-up".as_bytes()) == 1
+    {
+        mh_send_resp(ar, fd, 1, ka, 302, "Found".as_bytes(), "".as_bytes(), 0, 0, 0, 0, "location: https://sylphx.com/login\r\n".as_bytes(), 0, 0);
+        return;
+    }
+    if mk_eq_s(p, l, "/privacy".as_bytes()) == 1 {
+        mh_send_resp(ar, fd, 1, ka, 301, "Moved Permanently".as_bytes(), "".as_bytes(), 0, 0, 0, 0, "location: /legal/privacy\r\n".as_bytes(), 0, 0);
+        return;
+    }
+    if mk_eq_s(p, l, "/terms".as_bytes()) == 1 {
+        mh_send_resp(ar, fd, 1, ka, 301, "Moved Permanently".as_bytes(), "".as_bytes(), 0, 0, 0, 0, "location: /legal/terms\r\n".as_bytes(), 0, 0);
+        return;
+    }
+    // /api & /api/v1 & /api/v1/catalog
+    if mk_eq_s(p, l, "/api".as_bytes()) == 1 {
+        if qcnt > 0 {
+            if mc_qget(qtbl, qcnt, "username".as_bytes(), vp, vl) == 1 {
+                mr_render_status_badge(ar, bw, "stats".as_bytes(), "upstream-pending".as_bytes(), "lightgrey".as_bytes());
+                mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 3);
+                return;
+            }
+            if mc_qget(qtbl, qcnt, "type".as_bytes(), vp, vl) == 1 || mc_qget(qtbl, qcnt, "text".as_bytes(), vp, vl) == 1 {
+                mf_render_hero(ar, bw, qtbl, qcnt, 1, 0);
+                mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+                return;
+            }
+        }
+        if mh_header_get(sx_mem_load_u64(rq + 40), sx_mem_load_u64(rq + 48), "accept".as_bytes(), vp, vl) == 1
+            && mh_prefers_html(ar, sx_mem_load_u64(vp), sx_mem_load_u64(vl)) == 1
+        {
+            mh_send_resp(ar, fd, 1, ka, 302, "Found".as_bytes(), "".as_bytes(), 0, 0, 0, 0, "location: /docs\r\nvary: Accept\r\n".as_bytes(), 0, 0);
+            return;
+        }
+        mr_handle_api_index(ar, fd, rq);
+        return;
+    }
+    if mk_eq_s(p, l, "/api/v1".as_bytes()) == 1 { mr_handle_api_index(ar, fd, rq); return; }
+    if mk_eq_s(p, l, "/api/v1/catalog".as_bytes()) == 1 { mr_handle_catalog(ar, fd, rq); return; }
+    // Static SVG Mark routes
+    if mk_starts_s(p, l, "/badge/".as_bytes()) == 1 {
+        mf_render_badge_path(ar, bw, p + 7, l - 7, qtbl, qcnt);
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+        return;
+    }
+    if mk_eq_s(p, l, "/static/v1".as_bytes()) == 1 {
+        mf_render_pill(ar, bw, qtbl, qcnt, 1);
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+        return;
+    }
+    if mk_eq_s(p, l, "/api/v1/mark/pill".as_bytes()) == 1 {
+        mf_render_pill(ar, bw, qtbl, qcnt, 0);
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+        return;
+    }
+    if mk_eq_s(p, l, "/api/v1/mark/score".as_bytes()) == 1 {
+        mf_render_score(ar, bw, qtbl, qcnt);
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+        return;
+    }
+    if mk_eq_s(p, l, "/api/v1/mark/deploy".as_bytes()) == 1 {
+        mf_render_deploy(ar, bw, qtbl, qcnt);
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+        return;
+    }
+    if mk_eq_s(p, l, "/typing".as_bytes()) == 1 || mk_eq_s(p, l, "/api/v1/mark/typing".as_bytes()) == 1 {
+        mt_render(ar, bw, qtbl, qcnt, qp, ql);
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+        return;
+    }
+    if mk_eq_s(p, l, "/icons".as_bytes()) == 1 || mk_eq_s(p, l, "/api/v1/mark/tiles".as_bytes()) == 1 {
+        mf_render_tiles(ar, bw, qtbl, qcnt, 0);
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+        return;
+    }
+    if mk_eq_s(p, l, "/api/v1/mark/strip".as_bytes()) == 1 {
+        mf_render_tiles(ar, bw, qtbl, qcnt, 1);
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+        return;
+    }
+    if mk_eq_s(p, l, "/api/v1/mark".as_bytes()) == 1 || mk_eq_s(p, l, "/api/v1/mark/hero".as_bytes()) == 1 {
+        mf_render_hero(ar, bw, qtbl, qcnt, 0, 0);
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+        return;
+    }
+    if mk_eq_s(p, l, "/api/v1/mark/profile".as_bytes()) == 1 {
+        mf_render_hero(ar, bw, qtbl, qcnt, 0, 1);
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+        return;
+    }
+    // Live card/badge routes: enforce per-client abuse budget + fallback cache contract
+    if mr_is_live_route(p, l) == 1 {
+        if mr_live_allow(ar, client_ip) == 0 {
+            mr_render_status_badge(ar, bw, "rate limit".as_bytes(), "retry soon".as_bytes(), "orange".as_bytes());
+            mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 3);
+            return;
+        }
+        mr_render_status_badge(ar, bw, "live".as_bytes(), "requires craton::tls".as_bytes(), "lightgrey".as_bytes());
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 3);
+        return;
+    }
+    // Root studio / ?lines= typing dialect
+    if mk_eq_s(p, l, "/".as_bytes()) == 1 {
+        if qcnt > 0 && mc_qget(qtbl, qcnt, "lines".as_bytes(), vp, vl) == 1 {
+            mt_render(ar, bw, qtbl, qcnt, qp, ql);
+            mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 1);
+            return;
+        }
+        ma_serve_asset(ar, fd, rq, MA_INDEX, "text/html; charset=utf-8".as_bytes(), 0, 200, "OK".as_bytes(), 0);
+        return;
+    }
+    // Docs, legal & static files
+    if mk_eq_s(p, l, "/docs".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_DOCS, "text/html; charset=utf-8".as_bytes(), 0, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(p, l, "/legal/privacy".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_PRIVACY, "text/html; charset=utf-8".as_bytes(), 0, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(p, l, "/legal/terms".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_TERMS, "text/html; charset=utf-8".as_bytes(), 0, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(p, l, "/legal/acceptable-use".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_AUP, "text/html; charset=utf-8".as_bytes(), 0, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(raw_p, raw_l, "/llms.txt".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_LLMS, "text/plain; charset=utf-8".as_bytes(), 0, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(raw_p, raw_l, "/robots.txt".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_ROBOTS, "text/plain; charset=utf-8".as_bytes(), 0, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(raw_p, raw_l, "/sitemap.xml".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_SITEMAP, "application/xml; charset=utf-8".as_bytes(), 0, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(raw_p, raw_l, "/site.css".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_CSS, "text/css; charset=utf-8".as_bytes(), 0, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(raw_p, raw_l, "/favicon.svg".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_FAV_SVG, "image/svg+xml".as_bytes(), 1, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(raw_p, raw_l, "/favicon.ico".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_FAV_ICO, "image/x-icon".as_bytes(), 1, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(raw_p, raw_l, "/apple-touch-icon.png".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_APPLE_PNG, "image/png".as_bytes(), 1, 200, "OK".as_bytes(), 0); return; }
+    if mk_eq_s(raw_p, raw_l, "/og.png".as_bytes()) == 1 { ma_serve_asset(ar, fd, rq, MA_OG_PNG, "image/png".as_bytes(), 1, 200, "OK".as_bytes(), 0); return; }
+    // Unknown route: unsupported SVG badge for badge-like URLs / .svg, else Mark 404 HTML
+    if mr_is_badge_family(raw_p, raw_l) == 1 || mk_ends_s(raw_p, raw_l, ".svg".as_bytes()) == 1 {
+        mr_render_status_badge(ar, bw, "badge".as_bytes(), "unsupported".as_bytes(), "lightgrey".as_bytes());
+        mh_send_svg(ar, fd, rq, wb_ptr(bw), wb_len(bw), 3);
+        return;
+    }
+    ma_serve_asset(ar, fd, rq, MA_404, "text/html; charset=utf-8".as_bytes(), 0, 404, "Not Found".as_bytes(), 0);
+}

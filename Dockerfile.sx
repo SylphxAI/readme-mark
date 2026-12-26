@@ -1,0 +1,27 @@
+# Mark (SylphxAI/readme-mark) — 100% pure-Silex static x86-64 ELF64 (FROM scratch).
+# Zero Rust, zero C, zero libc, zero asm, zero committed binary blobs.
+# Build first via Silex Stage-3 (zero-Rust silexc-linux-x86_64) into silex/build/mark-sx.
+FROM debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251 AS certs
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+FROM scratch
+ARG SYLPHX_GIT_COMMIT_SHA=unknown
+ENV PORT=8787 \
+    HOST=0.0.0.0 \
+    DEFAULT_CREDIT=0 \
+    LIVE_CLIENT_FETCHES_PER_MIN=300 \
+    SYLPHX_GIT_COMMIT_SHA=${SYLPHX_GIT_COMMIT_SHA} \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY silex/build/mark-sx /mark
+COPY data /app/data
+COPY static /app/static
+COPY templates /app/templates
+WORKDIR /app
+EXPOSE 8787
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD ["/mark", "healthcheck"]
+USER 65532:65532
+ENTRYPOINT ["/mark"]

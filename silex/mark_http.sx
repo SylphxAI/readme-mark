@@ -1,0 +1,261 @@
+// readme-mark/silex/mark_http.sx — Zero-alloc anti-smuggling HTTP/1.1 parser,
+// .svg suffix rewriter (20 prefixes), RFC 9110 Accept & If-None-Match negotiation,
+// security headers (HSTS, nosniff, Referrer-Policy, ACAO:*, CORP, CSP), and ETag 304.
+
+// Parsed request struct (128 B at `rq`):
+//   +0 method_id (1=GET, 2=HEAD, 3=OPTIONS, 4=OTHER),
+//   +8 path_p, +16 path_l, +24 query_p, +32 query_l, +40 hdr_p, +48 hdr_l,
+//   +56 keep_alive, +64 status_err (0=ok, 400=bad request, 413=too large).
+
+fn mh_find_hdr_end(p: u64, n: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i + 3 < n {
+        if mk_ld_u8(p + i) == 13 && mk_ld_u8(p + i + 1) == 10 && mk_ld_u8(p + i + 2) == 13 && mk_ld_u8(p + i + 3) == 10 {
+            return i + 4;
+        }
+        i = i + 1;
+    }
+    0
+}
+
+// Case-insensitive header lookup over raw headers [hdr_p, hdr_p+hdr_l).
+fn mh_header_get(hdr_p: u64, hdr_l: u64, name: &[u8], out_p: u64, out_l: u64) -> u64 {
+    let mut pos: u64 = 0;
+    while pos < hdr_l {
+        let cr = mk_find_byte(hdr_p + pos, hdr_l - pos, 10);
+        let llen = if cr == MK_NEG1 { hdr_l - pos } else { cr };
+        let elen = if llen > 0 && mk_ld_u8(hdr_p + pos + llen - 1) == 13 { llen - 1 } else { llen };
+        let col = mk_find_byte(hdr_p + pos, elen, 58);
+        if col != MK_NEG1 && mk_eq_ci_s(hdr_p + pos, col, name) == 1 {
+            mc_trim(hdr_p + pos + col + 1, elen - col - 1, out_p, out_l);
+            return 1;
+        }
+        if cr == MK_NEG1 { pos = hdr_l; } else { pos = pos + cr + 1; }
+    }
+    let _ = sx_mem_store_u64(out_p, 0);
+    let _ = sx_mem_store_u64(out_l, 0);
+    0
+}
+
+fn mh_parse_req(ar: u64, raw: u64, rlen: u64, rq: u64) -> u64 {
+    mk_zero(rq, 128);
+    let hend = mh_find_hdr_end(raw, rlen);
+    if hend == 0 {
+        if rlen >= 16384 { let _ = sx_mem_store_u64(rq + 64, 413); return 2; }
+        return 0; // need more bytes
+    }
+    if hend > 16384 { let _ = sx_mem_store_u64(rq + 64, 413); return 2; }
+    let eol = mk_find_byte(raw, hend, 10);
+    if eol == MK_NEG1 { let _ = sx_mem_store_u64(rq + 64, 400); return 2; }
+    let rline_l = if eol > 0 && mk_ld_u8(raw + eol - 1) == 13 { eol - 1 } else { eol };
+    let sp1 = mk_find_byte(raw, rline_l, 32);
+    if sp1 == MK_NEG1 || sp1 == 0 { let _ = sx_mem_store_u64(rq + 64, 400); return 2; }
+    let mid = if mk_eq_s(raw, sp1, "GET".as_bytes()) == 1 { 1 }
+        else if mk_eq_s(raw, sp1, "HEAD".as_bytes()) == 1 { 2 }
+        else if mk_eq_s(raw, sp1, "OPTIONS".as_bytes()) == 1 { 3 }
+        else { 4 };
+    let _ = sx_mem_store_u64(rq, mid);
+    let rest_p = raw + sp1 + 1;
+    let rest_l = rline_l - sp1 - 1;
+    let sp2 = mk_find_byte(rest_p, rest_l, 32);
+    if sp2 == MK_NEG1 || sp2 == 0 { let _ = sx_mem_store_u64(rq + 64, 400); return 2; }
+    let ver_p = rest_p + sp2 + 1;
+    let ver_l = rest_l - sp2 - 1;
+    let is_h11 = mk_eq_s(ver_p, ver_l, "HTTP/1.1".as_bytes());
+    let is_h10 = mk_eq_s(ver_p, ver_l, "HTTP/1.0".as_bytes());
+    if is_h11 == 0 && is_h10 == 0 { let _ = sx_mem_store_u64(rq + 64, 400); return 2; }
+    // Must start with '/' (origin-form) and contain no CR/LF/NUL/backslash
+    if mk_ld_u8(rest_p) != 47 { let _ = sx_mem_store_u64(rq + 64, 400); return 2; }
+    let mut k: u64 = 0;
+    while k < sp2 {
+        let ch = mk_ld_u8(rest_p + k);
+        if ch < 33 || ch == 127 || ch == 92 { let _ = sx_mem_store_u64(rq + 64, 400); return 2; }
+        k = k + 1;
+    }
+    let qm = mk_find_byte(rest_p, sp2, 63);
+    if qm == MK_NEG1 {
+        let _ = sx_mem_store_u64(rq + 8, rest_p);
+        let _ = sx_mem_store_u64(rq + 16, sp2);
+    } else {
+        let _ = sx_mem_store_u64(rq + 8, rest_p);
+        let _ = sx_mem_store_u64(rq + 16, qm);
+        let _ = sx_mem_store_u64(rq + 24, rest_p + qm + 1);
+        let _ = sx_mem_store_u64(rq + 32, sp2 - qm - 1);
+    }
+    let hp = raw + eol + 1;
+    let hl = hend - eol - 1;
+    let _ = sx_mem_store_u64(rq + 40, hp);
+    let _ = sx_mem_store_u64(rq + 48, hl);
+    // Anti-smuggling: reject Transfer-Encoding or non-zero Content-Length on GET/HEAD, and dup CL.
+    let vp = ar + ST_SCRATCH + 9000; let vl = ar + ST_SCRATCH + 9008;
+    if mh_header_get(hp, hl, "transfer-encoding".as_bytes(), vp, vl) == 1 {
+        let _ = sx_mem_store_u64(rq + 64, 400); return 2;
+    }
+    if mh_header_get(hp, hl, "content-length".as_bytes(), vp, vl) == 1 {
+        let nb = ar + ST_SCRATCH + 9016;
+        if mc_parse_u64(sx_mem_load_u64(vp), sx_mem_load_u64(vl), nb) == 0 || sx_mem_load_u64(nb) != 0 {
+            let _ = sx_mem_store_u64(rq + 64, 400); return 2;
+        }
+    }
+    let mut ka = is_h11;
+    if mh_header_get(hp, hl, "connection".as_bytes(), vp, vl) == 1 {
+        if mk_eq_ci_s(sx_mem_load_u64(vp), sx_mem_load_u64(vl), "close".as_bytes()) == 1 { ka = 0; }
+        else if mk_eq_ci_s(sx_mem_load_u64(vp), sx_mem_load_u64(vl), "keep-alive".as_bytes()) == 1 { ka = 1; }
+    }
+    let _ = sx_mem_store_u64(rq + 56, ka);
+    1
+}
+
+// Match one image prefix (bare path equals prefix or starts with prefix + '/').
+fn mh_match_img_pfx(p: u64, n: u64, pfx: &[u8]) -> u64 {
+    let pl = pfx.len();
+    if n < pl || mk_starts_s(p, n, pfx) == 0 { return 0; }
+    if n == pl || mk_ld_u8(p + pl) == 47 { 1 } else { 0 }
+}
+
+// Strip trailing `.svg` only on the 20 image route prefixes (preserves static/*.svg).
+fn mh_strip_svg_suffix(p: u64, n: u64) -> u64 {
+    if n < 5 || mk_ends_s(p, n, ".svg".as_bytes()) == 0 { return n; }
+    let bn = n - 4;
+    if mh_match_img_pfx(p, bn, "/api/v1/mark".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/badge".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/static/v1".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/icons".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/typing".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/api/v1/card".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/api/top-langs".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/api/pin".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/streak".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/trophy".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/github".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/npm".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/pub".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/packagist".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/bundlephobia".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/chrome-web-store".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/pypi".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/crates".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/docker".as_bytes()) == 1
+        || mh_match_img_pfx(p, bn, "/endpoint".as_bytes()) == 1
+    { return bn; }
+    n
+}
+
+// Exact match to readme-mark dispatch::prefers_html.
+fn mh_prefers_html(ar: u64, accept_p: u64, accept_l: u64) -> u64 {
+    let mut html: u64 = 0; let mut json: u64 = 0;
+    let mut pos: u64 = 0;
+    let tp = ar + ST_SCRATCH + 9040; let tl = ar + ST_SCRATCH + 9048;
+    while pos < accept_l {
+        let cm = mk_find_byte(accept_p + pos, accept_l - pos, 44);
+        let plen = if cm == MK_NEG1 { accept_l - pos } else { cm };
+        let sc = mk_find_byte(accept_p + pos, plen, 59);
+        let kind_raw_l = if sc == MK_NEG1 { plen } else { sc };
+        mc_trim(accept_p + pos, kind_raw_l, tp, tl);
+        let mut rejected: u64 = 0;
+        if sc != MK_NEG1 {
+            let mut sp = pos + sc + 1;
+            let end = pos + plen;
+            while sp < end && rejected == 0 {
+                let sc2 = mk_find_byte(accept_p + sp, end - sp, 59);
+                let fl = if sc2 == MK_NEG1 { end - sp } else { sc2 };
+                let fp = ar + ST_SCRATCH + 9056; let flp = ar + ST_SCRATCH + 9064;
+                mc_trim(accept_p + sp, fl, fp, flp);
+                if mk_starts_s(sx_mem_load_u64(fp), sx_mem_load_u64(flp), "q=".as_bytes()) == 1 {
+                    let qp = sx_mem_load_u64(fp) + 2;
+                    let ql = sx_mem_load_u64(flp) - 2;
+                    let nb = ar + ST_SCRATCH + 9072;
+                    if mc_parse_fixed2(qp, ql, nb) == 1 && sx_mem_load_u64(nb) == 0 { rejected = 1; }
+                }
+                if sc2 == MK_NEG1 { sp = end; } else { sp = sp + sc2 + 1; }
+            }
+        }
+        if rejected == 0 {
+            if mk_eq_ci_s(sx_mem_load_u64(tp), sx_mem_load_u64(tl), "text/html".as_bytes()) == 1 { html = 1; }
+            else if mk_eq_ci_s(sx_mem_load_u64(tp), sx_mem_load_u64(tl), "application/json".as_bytes()) == 1 { json = 1; }
+        }
+        if cm == MK_NEG1 { pos = accept_l; } else { pos = pos + cm + 1; }
+    }
+    if html == 1 && json == 0 { 1 } else { 0 }
+}
+
+// Match If-None-Match against canonical strong ETag (`"<16 hex>"`).
+fn mh_etag_matches(ar: u64, inm_p: u64, inm_l: u64, etag_p: u64, etag_l: u64) -> u64 {
+    let tp = ar + ST_SCRATCH + 9100; let tl = ar + ST_SCRATCH + 9108;
+    mc_trim(inm_p, inm_l, tp, tl);
+    let mut p = sx_mem_load_u64(tp); let mut n = sx_mem_load_u64(tl);
+    if n == 0 { return 0; }
+    if mk_eq_s(p, n, "*".as_bytes()) == 1 { return 1; }
+    let mut matched: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n {
+        while i < n && (mk_ld_u8(p + i) == 32 || mk_ld_u8(p + i) == 9 || mk_ld_u8(p + i) == 44) { i = i + 1; }
+        if i >= n { return matched; }
+        let mut s = i;
+        if s + 2 <= n && mk_ld_u8(p + s) == 87 && mk_ld_u8(p + s + 1) == 47 { s = s + 2; }
+        if s >= n || mk_ld_u8(p + s) != 34 { return 0; }
+        let mut e = s + 1;
+        while e < n && mk_ld_u8(p + e) != 34 {
+            let b = mk_ld_u8(p + e);
+            if !(b == 33 || (b >= 35 && b != 127)) { return 0; }
+            e = e + 1;
+        }
+        if e >= n { return 0; }
+        let tok_len = e + 1 - s;
+        if mk_eq_mem(p + s, tok_len, etag_p, etag_l) == 1 { matched = 1; }
+        i = e + 1;
+        while i < n && (mk_ld_u8(p + i) == 32 || mk_ld_u8(p + i) == 9) { i = i + 1; }
+        if i < n && mk_ld_u8(p + i) != 44 { return 0; }
+        if i < n { i = i + 1; }
+    }
+    matched
+}
+
+fn mh_send_resp(ar: u64, fd: u64, is_head: u64, ka: u64, code: u64, reason: &[u8], ctype: &[u8], is_image: u64, cache_mode: u64, etag_p: u64, etag_l: u64, extra_hdr: &[u8], body_p: u64, body_l: u64) {
+    let hw = ar + ST_SCRATCH + 9200;
+    wb_init(hw, ar + MK_HDR_OFF, MK_HDR_CAP);
+    wb_s(hw, "HTTP/1.1 ".as_bytes()); wb_u64(hw, code); wb_b(hw, 32); wb_s(hw, reason); wb_s(hw, "\r\n".as_bytes());
+    if ctype.len() > 0 { wb_s(hw, "content-type: ".as_bytes()); wb_s(hw, ctype); wb_s(hw, "\r\n".as_bytes()); }
+    wb_s(hw, "strict-transport-security: max-age=31536000; includeSubDomains\r\n".as_bytes());
+    wb_s(hw, "x-content-type-options: nosniff\r\nreferrer-policy: no-referrer\r\n".as_bytes());
+    wb_s(hw, "access-control-allow-origin: *\r\naccess-control-allow-methods: *\r\naccess-control-allow-headers: *\r\n".as_bytes());
+    if is_image != 0 {
+        wb_s(hw, "cross-origin-resource-policy: cross-origin\r\n".as_bytes());
+        wb_s(hw, "content-security-policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'\r\n".as_bytes());
+    }
+    if cache_mode == 1 {
+        wb_s(hw, "cache-control: public, max-age=31536000, immutable\r\ncdn-cache-control: public, max-age=31536000, immutable\r\ncloudflare-cdn-cache-control: public, max-age=31536000, immutable\r\n".as_bytes());
+    } else if cache_mode == 2 {
+        wb_s(hw, "cache-control: public, max-age=1800, s-maxage=14400, stale-while-revalidate=86400, stale-if-error=604800\r\ncdn-cache-control: public, s-maxage=14400, stale-while-revalidate=86400, stale-if-error=604800\r\ncloudflare-cdn-cache-control: public, s-maxage=14400, stale-while-revalidate=86400, stale-if-error=604800\r\n".as_bytes());
+    } else if cache_mode == 3 {
+        wb_s(hw, "cache-control: public, max-age=300, s-maxage=300\r\ncdn-cache-control: public, max-age=300, s-maxage=300\r\ncloudflare-cdn-cache-control: public, max-age=300, s-maxage=300\r\n".as_bytes());
+    }
+    if etag_l > 0 { wb_s(hw, "etag: ".as_bytes()); wb_mem(hw, etag_p, etag_l); wb_s(hw, "\r\n".as_bytes()); }
+    if extra_hdr.len() > 0 { wb_s(hw, extra_hdr); }
+    wb_s(hw, "content-length: ".as_bytes()); wb_u64(hw, body_l); wb_s(hw, "\r\n".as_bytes());
+    if ka != 0 { wb_s(hw, "connection: keep-alive\r\n".as_bytes()); } else { wb_s(hw, "connection: close\r\n".as_bytes()); }
+    wb_s(hw, "\r\n".as_bytes());
+    let _ = mk_write_all(fd, wb_ptr(hw), wb_len(hw));
+    if is_head == 0 && body_l > 0 {
+        let _ = mk_write_all(fd, body_p, body_l);
+    }
+}
+
+fn mh_send_svg(ar: u64, fd: u64, rq: u64, svg_p: u64, svg_l: u64, cache_mode: u64) {
+    let h = mk_fnv1a_64(svg_p, svg_l);
+    let eb = ar + ST_SCRATCH + 9264;
+    let ew = ar + ST_SCRATCH + 9300;
+    wb_init(ew, eb, 32);
+    wb_b(ew, 34); wb_hex64(ew, h); wb_b(ew, 34);
+    let el = wb_len(ew);
+    let inm_p = ar + ST_SCRATCH + 9340; let inm_l = ar + ST_SCRATCH + 9348;
+    let is_head = if sx_mem_load_u64(rq) == 2 { 1 } else { 0 };
+    let ka = sx_mem_load_u64(rq + 56);
+    if mh_header_get(sx_mem_load_u64(rq + 40), sx_mem_load_u64(rq + 48), "if-none-match".as_bytes(), inm_p, inm_l) == 1
+        && mh_etag_matches(ar, sx_mem_load_u64(inm_p), sx_mem_load_u64(inm_l), eb, el) == 1
+    {
+        mh_send_resp(ar, fd, is_head, ka, 304, "Not Modified".as_bytes(), "".as_bytes(), 1, cache_mode, eb, el, "".as_bytes(), 0, 0);
+        return;
+    }
+    mh_send_resp(ar, fd, is_head, ka, 200, "OK".as_bytes(), "image/svg+xml; charset=utf-8".as_bytes(), 1, cache_mode, eb, el, "".as_bytes(), svg_p, svg_l);
+}

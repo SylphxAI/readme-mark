@@ -1,0 +1,328 @@
+// readme-mark/silex/mark_codec.sx — RFC 3986 percent-decode, query parsing,
+// Shields escapeFormat/split_single_dashes, UTF-8 char capping, and data URI guard.
+
+fn mc_hex_val(ch: u64) -> u64 {
+    if ch >= 48 && ch <= 57 { return ch - 48; }
+    if ch >= 97 && ch <= 102 { return ch - 87; }
+    if ch >= 65 && ch <= 70 { return ch - 55; }
+    255
+}
+
+fn mc_is_ws(b: u64) -> u64 {
+    if b == 32 || b == 9 || b == 13 || b == 10 { 1 } else { 0 }
+}
+
+fn mc_is_digit(b: u64) -> u64 {
+    if b >= 48 && b <= 57 { 1 } else { 0 }
+}
+
+fn mc_is_hex(b: u64) -> u64 {
+    if mc_hex_val(b) != 255 { 1 } else { 0 }
+}
+
+fn mc_is_alnum(b: u64) -> u64 {
+    if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) { 1 } else { 0 }
+}
+
+// Trim ASCII whitespace returning (out_p, out_l). Zero break/continue.
+fn mc_trim(ptr: u64, len: u64, out_p: u64, out_l: u64) {
+    let mut s: u64 = 0;
+    let mut e = len;
+    while s < e && mc_is_ws(mk_ld_u8(ptr + s)) == 1 { s = s + 1; }
+    while e > s && mc_is_ws(mk_ld_u8(ptr + e - 1)) == 1 { e = e - 1; }
+    let _ = sx_mem_store_u64(out_p, ptr + s);
+    let _ = sx_mem_store_u64(out_l, e - s);
+}
+
+// RFC 3986 percent-decode (plus_space=1 converts '+' -> ' ' for query strings).
+fn mc_pct_decode(src: u64, slen: u64, dst: u64, cap: u64, plus_space: u64) -> u64 {
+    let mut i: u64 = 0;
+    let mut o: u64 = 0;
+    while i < slen && o < cap {
+        let b = mk_ld_u8(src + i);
+        if b == 43 && plus_space != 0 {
+            mk_st_u8(dst + o, 32);
+            o = o + 1;
+            i = i + 1;
+        } else if b == 37 && i + 2 < slen {
+            let hi = mc_hex_val(mk_ld_u8(src + i + 1));
+            let lo = mc_hex_val(mk_ld_u8(src + i + 2));
+            if hi != 255 && lo != 255 {
+                mk_st_u8(dst + o, (hi << 4) | lo);
+                o = o + 1;
+                i = i + 3;
+            } else {
+                mk_st_u8(dst + o, b);
+                o = o + 1;
+                i = i + 1;
+            }
+        } else {
+            mk_st_u8(dst + o, b);
+            o = o + 1;
+            i = i + 1;
+        }
+    }
+    o
+}
+
+// Replace "-nl-" with "\n" into dst.
+fn mc_replace_nl(src: u64, slen: u64, dst: u64, cap: u64) -> u64 {
+    let mut i: u64 = 0;
+    let mut o: u64 = 0;
+    while i < slen && o < cap {
+        if i + 4 <= slen
+            && mk_ld_u8(src + i) == 45
+            && mk_ld_u8(src + i + 1) == 110
+            && mk_ld_u8(src + i + 2) == 108
+            && mk_ld_u8(src + i + 3) == 45
+        {
+            mk_st_u8(dst + o, 10);
+            o = o + 1;
+            i = i + 4;
+        } else {
+            mk_st_u8(dst + o, mk_ld_u8(src + i));
+            o = o + 1;
+            i = i + 1;
+        }
+    }
+    o
+}
+
+// Shields `escapeFormat`: run of n underscores -> n/2 '_' + (n%2) ' '; then '--' -> '-'.
+fn mc_shields_escape(src: u64, slen: u64, dst: u64, cap: u64) -> u64 {
+    let mut i: u64 = 0;
+    let mut o: u64 = 0;
+    let mut run: u64 = 0;
+    while i < slen {
+        let b = mk_ld_u8(src + i);
+        if b == 95 {
+            run = run + 1;
+            i = i + 1;
+        } else {
+            let mut k: u64 = 0;
+            while k < run / 2 && o < cap { mk_st_u8(dst + o, 95); o = o + 1; k = k + 1; }
+            if (run & 1) != 0 && o < cap { mk_st_u8(dst + o, 32); o = o + 1; }
+            run = 0;
+            if b == 45 && i + 1 < slen && mk_ld_u8(src + i + 1) == 45 {
+                if o < cap { mk_st_u8(dst + o, 45); o = o + 1; }
+                i = i + 2;
+            } else {
+                if o < cap { mk_st_u8(dst + o, b); o = o + 1; }
+                i = i + 1;
+            }
+        }
+    }
+    let mut k: u64 = 0;
+    while k < run / 2 && o < cap { mk_st_u8(dst + o, 95); o = o + 1; k = k + 1; }
+    if (run & 1) != 0 && o < cap { mk_st_u8(dst + o, 32); o = o + 1; }
+    o
+}
+
+// Split raw `/badge/` tail on single `-` (keeping `--` intact).
+// Stores up to 64 segments into `segs` as (off, len) pairs (16 B each). Returns count.
+fn mc_split_badge_segs(src: u64, slen: u64, segs: u64, max_segs: u64) -> u64 {
+    let mut cnt: u64 = 0;
+    let mut start: u64 = 0;
+    let mut i: u64 = 0;
+    while i < slen {
+        let b = mk_ld_u8(src + i);
+        if b == 45 {
+            if i + 1 < slen && mk_ld_u8(src + i + 1) == 45 {
+                i = i + 2;
+            } else {
+                if cnt < max_segs {
+                    let _ = sx_mem_store_u64(segs + cnt * 16, start);
+                    let _ = sx_mem_store_u64(segs + cnt * 16 + 8, i - start);
+                    cnt = cnt + 1;
+                }
+                i = i + 1;
+                start = i;
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    if cnt < max_segs {
+        let _ = sx_mem_store_u64(segs + cnt * 16, start);
+        let _ = sx_mem_store_u64(segs + cnt * 16 + 8, slen - start);
+        cnt = cnt + 1;
+    }
+    cnt
+}
+
+// Count UTF-8 codepoints in [ptr, ptr+len).
+fn mc_utf8_len(ptr: u64, len: u64) -> u64 {
+    let mut i: u64 = 0;
+    let mut c: u64 = 0;
+    while i < len {
+        let b = mk_ld_u8(ptr + i);
+        if (b & 192) != 128 { c = c + 1; }
+        i = i + 1;
+    }
+    c
+}
+
+// Cap text to `max_chars` UTF-8 codepoints, appending UTF-8 ellipsis U+2026 (E2 80 A6) if truncated.
+fn mc_cap_text(src: u64, slen: u64, dst: u64, cap: u64, max_chars: u64) -> u64 {
+    if mc_utf8_len(src, slen) <= max_chars {
+        let take = if slen <= cap { slen } else { cap };
+        mk_copy(dst, src, take);
+        return take;
+    }
+    let target = if max_chars > 0 { max_chars - 1 } else { 0 };
+    let mut i: u64 = 0;
+    let mut c: u64 = 0;
+    while i < slen && c < target {
+        let b = mk_ld_u8(src + i);
+        if b < 128 { i = i + 1; }
+        else if (b & 224) == 192 { i = i + 2; }
+        else if (b & 240) == 224 { i = i + 3; }
+        else { i = i + 4; }
+        if i > slen { i = slen; }
+        c = c + 1;
+    }
+    let take = if i + 3 <= cap { i } else { if cap > 3 { cap - 3 } else { 0 } };
+    mk_copy(dst, src, take);
+    if take + 3 <= cap {
+        mk_st_u8(dst + take, 226);
+        mk_st_u8(dst + take + 1, 128);
+        mk_st_u8(dst + take + 2, 166);
+        return take + 3;
+    }
+    take
+}
+
+// Parse query string into table at `qtbl` (max 64 entries, 32 B each: kp, kl, vp, vl).
+// Decoded strings written sequentially into `arena_buf` (cap `arena_cap`).
+fn mc_parse_query(qptr: u64, qlen: u64, qtbl: u64, max_e: u64, abuf: u64, acap: u64) -> u64 {
+    let mut cnt: u64 = 0;
+    let mut apos: u64 = 0;
+    let mut pos: u64 = 0;
+    while pos < qlen && cnt < max_e {
+        let amp = mk_find_byte(qptr + pos, qlen - pos, 38);
+        let plen = if amp == MK_NEG1 { qlen - pos } else { amp };
+        if plen > 0 {
+            let eq = mk_find_byte(qptr + pos, plen, 61);
+            let k_raw_l = if eq == MK_NEG1 { plen } else { eq };
+            let v_raw_p = if eq == MK_NEG1 { qptr + pos + plen } else { qptr + pos + eq + 1 };
+            let v_raw_l = if eq == MK_NEG1 { 0 } else { plen - eq - 1 };
+            let kp = abuf + apos;
+            let kl = mc_pct_decode(qptr + pos, k_raw_l, kp, acap - apos, 1);
+            apos = apos + kl + 1;
+            let vp = abuf + apos;
+            let vl = if apos < acap { mc_pct_decode(v_raw_p, v_raw_l, vp, acap - apos, 1) } else { 0 };
+            apos = apos + vl + 1;
+            let off = cnt * 32;
+            let _ = sx_mem_store_u64(qtbl + off, kp);
+            let _ = sx_mem_store_u64(qtbl + off + 8, kl);
+            let _ = sx_mem_store_u64(qtbl + off + 16, vp);
+            let _ = sx_mem_store_u64(qtbl + off + 24, vl);
+            cnt = cnt + 1;
+        }
+        if amp == MK_NEG1 { pos = qlen; } else { pos = pos + amp + 1; }
+    }
+    cnt
+}
+
+// Lookup key in parsed query table. Returns 1 if present (writes vp, vl), else 0.
+fn mc_qget(qtbl: u64, qcnt: u64, key: &[u8], out_p: u64, out_l: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < qcnt {
+        let off = i * 32;
+        if mk_eq_s(sx_mem_load_u64(qtbl + off), sx_mem_load_u64(qtbl + off + 8), key) == 1 {
+            let _ = sx_mem_store_u64(out_p, sx_mem_load_u64(qtbl + off + 16));
+            let _ = sx_mem_store_u64(out_l, sx_mem_load_u64(qtbl + off + 24));
+            return 1;
+        }
+        i = i + 1;
+    }
+    let _ = sx_mem_store_u64(out_p, 0);
+    let _ = sx_mem_store_u64(out_l, 0);
+    0
+}
+
+fn mc_parse_bool(ptr: u64, len: u64, present: u64, def: u64) -> u64 {
+    if present == 0 { return def; }
+    if mk_eq_ci_s(ptr, len, "1".as_bytes()) == 1
+        || mk_eq_ci_s(ptr, len, "true".as_bytes()) == 1
+        || mk_eq_ci_s(ptr, len, "yes".as_bytes()) == 1
+        || mk_eq_ci_s(ptr, len, "on".as_bytes()) == 1
+    { 1 } else { 0 }
+}
+
+fn mc_parse_u64(ptr: u64, len: u64, out_val: u64) -> u64 {
+    if len == 0 { return 0; }
+    let mut v: u64 = 0;
+    let mut i: u64 = 0;
+    while i < len {
+        let b = mk_ld_u8(ptr + i);
+        if b < 48 || b > 57 { return 0; }
+        if v > 1844674407370955161 { return 0; }
+        v = v * 10 + (b - 48);
+        i = i + 1;
+    }
+    let _ = sx_mem_store_u64(out_val, v);
+    1
+}
+
+// Parse positive/zero decimal number (strips trailing '%' or whitespace) into hundredths.
+fn mc_parse_fixed2(ptr: u64, len: u64, out_val: u64) -> u64 {
+    let mut s: u64 = 0;
+    let mut e = len;
+    while s < e && mc_is_ws(mk_ld_u8(ptr + s)) == 1 { s = s + 1; }
+    while e > s && (mc_is_ws(mk_ld_u8(ptr + e - 1)) == 1 || mk_ld_u8(ptr + e - 1) == 37) { e = e - 1; }
+    if s == e { return 0; }
+    let mut whole: u64 = 0;
+    let mut frac: u64 = 0;
+    let mut fscale: u64 = 0;
+    let mut dot: u64 = 0;
+    let mut digits: u64 = 0;
+    let mut i = s;
+    while i < e {
+        let b = mk_ld_u8(ptr + i);
+        if b == 46 && dot == 0 {
+            dot = 1;
+        } else if b >= 48 && b <= 57 {
+            digits = digits + 1;
+            if dot == 0 {
+                if whole > 100000000000 { return 0; }
+                whole = whole * 10 + (b - 48);
+            } else if fscale < 2 {
+                frac = frac * 10 + (b - 48);
+                fscale = fscale + 1;
+            }
+        } else {
+            return 0;
+        }
+        i = i + 1;
+    }
+    if digits == 0 { return 0; }
+    if fscale == 1 { frac = frac * 10; }
+    let _ = sx_mem_store_u64(out_val, whole * 100 + frac);
+    1
+}
+
+// Validate Shields base64 image data URI (closed alphabet, <=8192 B, spaces->'+').
+fn mc_data_uri_logo(src: u64, slen: u64, dst: u64, cap: u64) -> u64 {
+    if slen == 0 || slen > 8192 { return 0; }
+    let mut pfx_len: u64 = 0;
+    if mk_starts_s(src, slen, "data:image/svg+xml;base64,".as_bytes()) == 1 { pfx_len = 26; }
+    else if mk_starts_s(src, slen, "data:image/png;base64,".as_bytes()) == 1 { pfx_len = 22; }
+    else { return 0; }
+    if slen <= pfx_len || slen > cap { return 0; }
+    mk_copy(dst, src, pfx_len);
+    let mut i = pfx_len;
+    while i < slen {
+        let b = mk_ld_u8(src + i);
+        let mapped = if b == 32 { 43 } else { b };
+        let ok = if (mapped >= 65 && mapped <= 90)
+            || (mapped >= 97 && mapped <= 122)
+            || (mapped >= 48 && mapped <= 57)
+            || mapped == 43 || mapped == 47 || mapped == 61
+        { 1 } else { 0 };
+        if ok == 0 { return 0; }
+        mk_st_u8(dst + i, mapped);
+        i = i + 1;
+    }
+    slen
+}
