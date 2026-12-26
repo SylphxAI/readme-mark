@@ -20,7 +20,6 @@ use axum::response::Redirect;
 use axum::routing::get;
 use axum::Router;
 use tower_http::cors::{Any, CorsLayer};
-use tower_http::services::ServeDir;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 
 use crate::bootstrap::AppState;
@@ -233,14 +232,13 @@ fn routes(state: AppState) -> Router {
         // Anything else is a static file, an `unsupported` SVG badge for a
         // badge-like path (`unknown`), or the Mark-styled 404 page with a
         // real 404 status.
-        .fallback_service(
-            ServeDir::new("static").fallback(
-                get(move |st: State<AppState>, uri: Uri, hdrs: HeaderMap| {
-                    unknown::not_found(st, Arc::clone(&pages_404), uri, hdrs)
-                })
-                .with_state(state.clone()),
-            ),
-        )
+        .fallback_service(sylphx_public_static::serve_dir(
+            "static",
+            get(move |st: State<AppState>, uri: Uri, hdrs: HeaderMap| {
+                unknown::not_found(st, Arc::clone(&pages_404), uri, hdrs)
+            })
+            .with_state(state.clone()),
+        ))
         // Public SVG GET is origin-independent (`ACAO: *`, no credentials).
         // Default CorsLayer Vary includes Origin, which splits the CDN cache
         // key without changing bytes. Empty vary is correct: allowed

@@ -16,6 +16,7 @@ ENV SYLPHX_GIT_COMMIT_SHA=${SYLPHX_GIT_COMMIT_SHA}
 ENV SYLPHX_GIT_SHA=${SYLPHX_GIT_SHA}
 WORKDIR /app
 COPY Cargo.toml Cargo.lock build.rs ./
+COPY crates ./crates
 COPY src ./src
 COPY data ./data
 COPY static ./static

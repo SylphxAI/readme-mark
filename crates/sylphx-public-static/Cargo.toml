@@ -1,0 +1,10 @@
+[package]
+name = "sylphx-public-static"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false }
+tower-http = { version = "0.7", features = ["fs"] }
