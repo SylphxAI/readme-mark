@@ -1,0 +1,306 @@
+// readme-mark/silex/mark_paint.sx — Shields palette, all 148 CSS named colors,
+// #rgb/#rrggbb/#rrggbbaa, rgb()/rgba()/hsl()/hsla(), YIQ brightness & theme packs.
+
+fn mp_write_hex(dst: u64, hex: &[u8]) -> u64 {
+    mk_copy_slice(dst, hex)
+}
+
+fn mp_shields_named(p: u64, n: u64, dst: u64) -> u64 {
+    if mk_eq_s(p, n, "brightgreen".as_bytes()) == 1 || mk_eq_s(p, n, "success".as_bytes()) == 1 { return mp_write_hex(dst, "#44bb00".as_bytes()); }
+    if mk_eq_s(p, n, "green".as_bytes()) == 1 { return mp_write_hex(dst, "#67ac09".as_bytes()); }
+    if mk_eq_s(p, n, "yellow".as_bytes()) == 1 { return mp_write_hex(dst, "#d8b800".as_bytes()); }
+    if mk_eq_s(p, n, "yellowgreen".as_bytes()) == 1 { return mp_write_hex(dst, "#95991a".as_bytes()); }
+    if mk_eq_s(p, n, "orange".as_bytes()) == 1 || mk_eq_s(p, n, "important".as_bytes()) == 1 { return mp_write_hex(dst, "#ea7233".as_bytes()); }
+    if mk_eq_s(p, n, "red".as_bytes()) == 1 || mk_eq_s(p, n, "critical".as_bytes()) == 1 { return mp_write_hex(dst, "#dd4343".as_bytes()); }
+    if mk_eq_s(p, n, "blue".as_bytes()) == 1 || mk_eq_s(p, n, "informational".as_bytes()) == 1 { return mp_write_hex(dst, "#007ec6".as_bytes()); }
+    if mk_eq_s(p, n, "grey".as_bytes()) == 1 || mk_eq_s(p, n, "gray".as_bytes()) == 1 { return mp_write_hex(dst, "#555555".as_bytes()); }
+    if mk_eq_s(p, n, "lightgrey".as_bytes()) == 1 || mk_eq_s(p, n, "lightgray".as_bytes()) == 1 || mk_eq_s(p, n, "inactive".as_bytes()) == 1 { return mp_write_hex(dst, "#939393".as_bytes()); }
+    0
+}
+
+fn mp_norm_hex(p: u64, n: u64, dst: u64) -> u64 {
+    let start = if n > 0 && mk_ld_u8(p) == 35 { 1 } else { 0 };
+    let hl = n - start;
+    if hl != 3 && hl != 6 && hl != 8 { return 0; }
+    let mut i: u64 = 0;
+    while i < hl {
+        if mc_is_hex(mk_ld_u8(p + start + i)) == 0 { return 0; }
+        i = i + 1;
+    }
+    mk_st_u8(dst, 35);
+    if hl == 3 {
+        let mut j: u64 = 0;
+        while j < 3 {
+            let c = mk_ascii_lo(mk_ld_u8(p + start + j));
+            mk_st_u8(dst + 1 + j * 2, c);
+            mk_st_u8(dst + 2 + j * 2, c);
+            j = j + 1;
+        }
+        return 7;
+    }
+    let mut j: u64 = 0;
+    while j < hl {
+        mk_st_u8(dst + 1 + j, mk_ascii_lo(mk_ld_u8(p + start + j)));
+        j = j + 1;
+    }
+    hl + 1
+}
+
+fn mp_scan_css_row(row: &[u8], name_p: u64, name_l: u64, dst: u64) -> u64 {
+    let rlen = row.len();
+    let mut i: u64 = 0;
+    while i < rlen {
+        while i < rlen && (row[i] as u64) == 32 { i = i + 1; }
+        let ks = i;
+        while i < rlen && (row[i] as u64) != 58 && (row[i] as u64) != 32 { i = i + 1; }
+        let ke = i;
+        if i < rlen && (row[i] as u64) == 58 {
+            i = i + 1;
+            let vs = i;
+            while i < rlen && (row[i] as u64) != 32 { i = i + 1; }
+            let ve = i;
+            if ke - ks == name_l && ve - vs == 6 {
+                let mut eq: u64 = 1;
+                let mut j: u64 = 0;
+                while j < name_l && eq == 1 {
+                    if (row[ks + j] as u64) != mk_ld_u8(name_p + j) { eq = 0; }
+                    j = j + 1;
+                }
+                if eq == 1 {
+                    mk_st_u8(dst, 35);
+                    let mut k: u64 = 0;
+                    while k < 6 { mk_st_u8(dst + 1 + k, row[vs + k] as u64); k = k + 1; }
+                    return 7;
+                }
+            }
+        }
+    }
+    0
+}
+
+fn mp_css_named(p: u64, n: u64, dst: u64) -> u64 {
+    let mut r = mp_scan_css_row("aliceblue:f0f8ff antiquewhite:faebd7 aqua:00ffff aquamarine:7fffd4 azure:f0ffff beige:f5f5dc bisque:ffe4c4 black:000000 blanchedalmond:ffebcd blue:0000ff blueviolet:8a2be2 brown:a52a2a burlywood:deb887 cadetblue:5f9ea0 chartreuse:7fff00 chocolate:d2691e coral:ff7f50 cornflowerblue:6495ed cornsilk:fff8dc crimson:dc143c cyan:00ffff darkblue:00008b darkcyan:008b8b darkgoldenrod:b8860b darkgray:a9a9a9 darkgreen:006400 darkgrey:a9a9a9 darkkhaki:bdb76b darkmagenta:8b008b darkolivegreen:556b2f darkorange:ff8c00 darkorchid:9932cc darkred:8b0000 darksalmon:e9967a darkseagreen:8fbc8f darkslateblue:483d8b darkslategray:2f4f4f darkslategrey:2f4f4f darkturquoise:00ced1 darkviolet:9400d3 deeppink:ff1493 deepskyblue:00bfff dimgray:696969 dimgrey:696969 dodgerblue:1e90ff firebrick:b22222".as_bytes(), p, n, dst);
+    if r != 0 { return r; }
+    r = mp_scan_css_row("floralwhite:fffaf0 forestgreen:228b22 fuchsia:ff00ff gainsboro:dcdcdc ghostwhite:f8f8ff gold:ffd700 goldenrod:daa520 gray:808080 green:008000 greenyellow:adff2f grey:808080 honeydew:f0fff0 hotpink:ff69b4 indianred:cd5c5c indigo:4b0082 ivory:fffff0 khaki:f0e68c lavender:e6e6fa lavenderblush:fff0f5 lawngreen:7cfc00 lemonchiffon:fffacd lightblue:add8e6 lightcoral:f08080 lightcyan:e0ffff lightgoldenrodyellow:fafad2 lightgray:d3d3d3 lightgreen:90ee90 lightgrey:d3d3d3 lightpink:ffb6c1 lightsalmon:ffa07a lightseagreen:20b2aa lightskyblue:87cefa lightslategray:778899 lightslategrey:778899 lightsteelblue:b0c4de lightyellow:ffffe0 lime:00ff00 limegreen:32cd32 linen:faf0e6 magenta:ff00ff maroon:800000 mediumaquamarine:66cdaa mediumblue:0000cd mediumorchid:ba55d3 mediumpurple:9370db mediumseagreen:3cb371 mediumslateblue:7b68ee mediumspringgreen:00fa9a".as_bytes(), p, n, dst);
+    if r != 0 { return r; }
+    mp_scan_css_row("mediumturquoise:48d1cc mediumvioletred:c71585 midnightblue:191970 mintcream:f5fffa mistyrose:ffe4e1 moccasin:ffe4b5 navajowhite:ffdead navy:000080 oldlace:fdf5e6 olive:808000 olivedrab:6b8e23 orange:ffa500 orangered:ff4500 orchid:da70d6 palegoldenrod:eee8aa palegreen:98fb98 paleturquoise:afeeee palevioletred:db7093 papayawhip:ffefd5 peachpuff:ffdab9 peru:cd853f pink:ffc0cb plum:dda0dd powderblue:b0e0e6 purple:800080 rebeccapurple:663399 red:ff0000 rosybrown:bc8f8f royalblue:4169e1 saddlebrown:8b4513 salmon:fa8072 sandybrown:f4a460 seagreen:2e8b57 seashell:fff5ee sienna:a0522d silver:c0c0c0 skyblue:87ceeb slateblue:6a5acd slategray:708090 slategrey:708090 snow:fffafa springgreen:00ff7f steelblue:4682b4 tan:d2b48c teal:008080 thistle:d8bfd8 tomato:ff6347 turquoise:40e0d0 violet:ee82ee wheat:f5deb3 white:ffffff whitesmoke:f5f5f5 yellow:ffff00 yellowgreen:9acd32".as_bytes(), p, n, dst)
+}
+
+fn mp_is_func_sep(b: u64) -> u64 {
+    if b == 44 || b == 47 || mc_is_ws(b) == 1 { 1 } else { 0 }
+}
+
+// Parse non-negative number (integer or fractional) to thousandths; strips trailing '%'/'deg'.
+// Writes (is_pct) into out_pct, returns 1 on success.
+fn mp_parse_num1000(p: u64, n: u64, out_v: u64, out_pct: u64) -> u64 {
+    let mut e = n;
+    let mut pct: u64 = 0;
+    if e > 0 && mk_ld_u8(p + e - 1) == 37 { pct = 1; e = e - 1; }
+    else if e >= 3 && mk_ends_s(p, e, "deg".as_bytes()) == 1 { e = e - 3; }
+    if e == 0 { return 0; }
+    let mut whole: u64 = 0;
+    let mut frac: u64 = 0;
+    let mut fs: u64 = 0;
+    let mut dot: u64 = 0;
+    let mut digs: u64 = 0;
+    let mut i: u64 = 0;
+    while i < e {
+        let b = mk_ld_u8(p + i);
+        if b == 46 && dot == 0 { dot = 1; }
+        else if b >= 48 && b <= 57 {
+            digs = digs + 1;
+            if dot == 0 {
+                if whole > 1000000 { return 0; }
+                whole = whole * 10 + (b - 48);
+            } else if fs < 3 {
+                frac = frac * 10 + (b - 48);
+                fs = fs + 1;
+            }
+        } else { return 0; }
+        i = i + 1;
+    }
+    if digs == 0 { return 0; }
+    while fs < 3 { frac = frac * 10; fs = fs + 1; }
+    let _ = sx_mem_store_u64(out_v, whole * 1000 + frac);
+    let _ = sx_mem_store_u64(out_pct, pct);
+    1
+}
+
+fn mp_clamp_byte(v_x1000: u64) -> u64 {
+    let r = (v_x1000 + 500) / 1000;
+    if r > 255 { 255 } else { r }
+}
+
+// HSL (h deg*1000, s 0..1000, l 0..1000) -> RGB 0..255 written to out_rgb (3 u64s).
+fn mp_hsl_to_rgb(h_x1000: u64, s_x1000: u64, l_x1000: u64, out_rgb: u64) {
+    let s = if s_x1000 > 1000 { 1000 } else { s_x1000 };
+    let l = if l_x1000 > 1000 { 1000 } else { l_x1000 };
+    let t2l = 2 * l;
+    let abs_d = if t2l >= 1000 { t2l - 1000 } else { 1000 - t2l };
+    let c = ((1000 - abs_d) * s) / 1000;
+    let hmod = h_x1000 % 360000;
+    let hp = hmod / 60; // scaled by 1000 (0..6000)
+    let hp2 = hp % 2000;
+    let abs_hp = if hp2 >= 1000 { hp2 - 1000 } else { 1000 - hp2 };
+    let x = (c * (1000 - abs_hp)) / 1000;
+    let sec = hp / 1000;
+    let mut r: u64 = 0; let mut g: u64 = 0; let mut b: u64 = 0;
+    if sec == 0 { r = c; g = x; }
+    else if sec == 1 { r = x; g = c; }
+    else if sec == 2 { g = c; b = x; }
+    else if sec == 3 { g = x; b = c; }
+    else if sec == 4 { r = x; b = c; }
+    else { r = c; b = x; }
+    let m = l - (c / 2);
+    let _ = sx_mem_store_u64(out_rgb, mp_clamp_byte((r + m) * 255));
+    let _ = sx_mem_store_u64(out_rgb + 8, mp_clamp_byte((g + m) * 255));
+    let _ = sx_mem_store_u64(out_rgb + 16, mp_clamp_byte((b + m) * 255));
+}
+
+fn mp_functional(ar: u64, p: u64, n: u64, dst: u64) -> u64 {
+    let lp = mk_find_byte(p, n, 40);
+    if lp == MK_NEG1 || n == 0 || mk_ld_u8(p + n - 1) != 41 { return 0; }
+    let is_rgb = if mk_eq_s(p, lp, "rgb".as_bytes()) == 1 || mk_eq_s(p, lp, "rgba".as_bytes()) == 1 { 1 } else { 0 };
+    let is_hsl = if mk_eq_s(p, lp, "hsl".as_bytes()) == 1 || mk_eq_s(p, lp, "hsla".as_bytes()) == 1 { 1 } else { 0 };
+    if is_rgb == 0 && is_hsl == 0 { return 0; }
+    let sc = ar + ST_SCRATCH + 3072;
+    let mut argc: u64 = 0;
+    let mut i = lp + 1;
+    let end = n - 1;
+    while i < end && argc <= 4 {
+        while i < end && mp_is_func_sep(mk_ld_u8(p + i)) == 1 { i = i + 1; }
+        let s = i;
+        while i < end && mp_is_func_sep(mk_ld_u8(p + i)) == 0 { i = i + 1; }
+        if i > s {
+            if argc < 4 {
+                let _ = sx_mem_store_u64(sc + argc * 16, p + s);
+                let _ = sx_mem_store_u64(sc + argc * 16 + 8, i - s);
+            }
+            argc = argc + 1;
+        }
+    }
+    if argc < 3 || argc > 4 { return 0; }
+    let vals = sc + 80;
+    let pcts = sc + 120;
+    let mut k: u64 = 0;
+    while k < argc {
+        if mp_parse_num1000(sx_mem_load_u64(sc + k * 16), sx_mem_load_u64(sc + k * 16 + 8), vals + k * 8, pcts + k * 8) == 0 { return 0; }
+        k = k + 1;
+    }
+    let rgb = sc + 160;
+    if is_rgb == 1 {
+        let mut c: u64 = 0;
+        while c < 3 {
+            let v = sx_mem_load_u64(vals + c * 8);
+            let scaled = if sx_mem_load_u64(pcts + c * 8) != 0 { (v * 255) / 100 } else { v };
+            let _ = sx_mem_store_u64(rgb + c * 8, mp_clamp_byte(scaled));
+            c = c + 1;
+        }
+    } else {
+        mp_hsl_to_rgb(sx_mem_load_u64(vals), sx_mem_load_u64(vals + 8) / 100, sx_mem_load_u64(vals + 16) / 100, rgb);
+    }
+    let w = sc + 200;
+    wb_init(w, dst, 16);
+    wb_b(w, 35);
+    wb_hex2(w, sx_mem_load_u64(rgb));
+    wb_hex2(w, sx_mem_load_u64(rgb + 8));
+    wb_hex2(w, sx_mem_load_u64(rgb + 16));
+    if argc == 4 {
+        let a_raw = sx_mem_load_u64(vals + 24);
+        let a_1000 = if sx_mem_load_u64(pcts + 24) != 0 { a_raw / 100 } else { a_raw };
+        if a_1000 < 1000 {
+            wb_hex2(w, mp_clamp_byte(a_1000 * 255));
+        }
+    }
+    wb_len(w)
+}
+
+// Resolve color token to canonical "#rrggbb" (or "#rrggbbaa") into `dst`. Returns length or 0.
+fn mp_css_color(ar: u64, ptr: u64, len: u64, dst: u64) -> u64 {
+    let sp = ar + ST_SCRATCH + 2944;
+    let sl = ar + ST_SCRATCH + 2952;
+    mc_trim(ptr, len, sp, sl);
+    let tp = sx_mem_load_u64(sp);
+    let tl = sx_mem_load_u64(sl);
+    if tl == 0 || tl > 96 { return 0; }
+    let lo = ar + ST_SCRATCH + 2960;
+    let mut i: u64 = 0;
+    while i < tl { mk_st_u8(lo + i, mk_ascii_lo(mk_ld_u8(tp + i))); i = i + 1; }
+    let r = mp_shields_named(lo, tl, dst);
+    if r != 0 { return r; }
+    let r2 = mp_norm_hex(lo, tl, dst);
+    if r2 != 0 { return r2; }
+    let r3 = mp_css_named(lo, tl, dst);
+    if r3 != 0 { return r3; }
+    mp_functional(ar, lo, tl, dst)
+}
+
+fn mp_resolve_paint(ar: u64, tok_p: u64, tok_l: u64, present: u64, fb_p: u64, fb_l: u64, dst: u64) -> u64 {
+    if present != 0 {
+        let r = mp_css_color(ar, tok_p, tok_l, dst);
+        if r != 0 { return r; }
+    }
+    let r2 = mp_css_color(ar, fb_p, fb_l, dst);
+    if r2 != 0 { return r2; }
+    mk_copy_slice(dst, "#555555".as_bytes())
+}
+
+// badge-maker YIQ brightness rounded to hundredths (0..100).
+fn mp_brightness_x100(ptr: u64, len: u64) -> u64 {
+    let off = if len > 0 && mk_ld_u8(ptr) == 35 { 1 } else { 0 };
+    if len - off < 6 { return 0; }
+    let r = (mc_hex_val(mk_ld_u8(ptr + off)) << 4) | mc_hex_val(mk_ld_u8(ptr + off + 1));
+    let g = (mc_hex_val(mk_ld_u8(ptr + off + 2)) << 4) | mc_hex_val(mk_ld_u8(ptr + off + 3));
+    let b = (mc_hex_val(mk_ld_u8(ptr + off + 4)) << 4) | mc_hex_val(mk_ld_u8(ptr + off + 5));
+    let y = r * 299 + g * 587 + b * 114;
+    (y + 1275) / 2550
+}
+
+// Resolve theme pack (incl. retired aliases) into 6 canonical hex slots at `out` (96 B):
+//   +0 bg, +16 bg2, +32 fg, +48 accent, +64 accent2, +80 accent3 (each "#rrggbb" 7 B at +0..6).
+fn mp_set_theme(out: u64, bg: &[u8], bg2: &[u8], fg: &[u8], a1: &[u8], a2: &[u8], a3: &[u8]) -> u64 {
+    let _ = mk_copy_slice(out, bg);
+    let _ = mk_copy_slice(out + 16, bg2);
+    let _ = mk_copy_slice(out + 32, fg);
+    let _ = mk_copy_slice(out + 48, a1);
+    let _ = mk_copy_slice(out + 64, a2);
+    let _ = mk_copy_slice(out + 80, a3);
+    1
+}
+
+fn mp_theme_get(ar: u64, ptr: u64, len: u64, out: u64) -> u64 {
+    let sp = ar + ST_SCRATCH + 3360;
+    let sl = ar + ST_SCRATCH + 3368;
+    mc_trim(ptr, len, sp, sl);
+    let tp = sx_mem_load_u64(sp);
+    let tl = sx_mem_load_u64(sl);
+    if tl == 0 || tl > 32 { return 0; }
+    let lo = ar + ST_SCRATCH + 3376;
+    let mut i: u64 = 0;
+    while i < tl { mk_st_u8(lo + i, mk_ascii_lo(mk_ld_u8(tp + i))); i = i + 1; }
+    if mk_eq_s(lo, tl, "dark".as_bytes()) == 1 || mk_eq_s(lo, tl, "github".as_bytes()) == 1 || mk_eq_s(lo, tl, "tokyonight".as_bytes()) == 1 {
+        return mp_set_theme(out, "#0A0C12".as_bytes(), "#161A24".as_bytes(), "#F4F6FB".as_bytes(), "#5B6CFF".as_bytes(), "#A35BFF".as_bytes(), "#22C4EE".as_bytes());
+    }
+    if mk_eq_s(lo, tl, "light".as_bytes()) == 1 {
+        return mp_set_theme(out, "#FAFAFC".as_bytes(), "#E7E9F0".as_bytes(), "#0B0D14".as_bytes(), "#5B6CFF".as_bytes(), "#C27BFF".as_bytes(), "#38BDF8".as_bytes());
+    }
+    if mk_eq_s(lo, tl, "ocean".as_bytes()) == 1 || mk_eq_s(lo, tl, "nord".as_bytes()) == 1 {
+        return mp_set_theme(out, "#04111E".as_bytes(), "#0D2236".as_bytes(), "#EAF6FF".as_bytes(), "#0EA5E9".as_bytes(), "#2DD4BF".as_bytes(), "#6366F1".as_bytes());
+    }
+    if mk_eq_s(lo, tl, "sunset".as_bytes()) == 1 || mk_eq_s(lo, tl, "radical".as_bytes()) == 1 || mk_eq_s(lo, tl, "gruvbox".as_bytes()) == 1 {
+        return mp_set_theme(out, "#150A0F".as_bytes(), "#2A151D".as_bytes(), "#FFF5EF".as_bytes(), "#FF6A45".as_bytes(), "#F43F8E".as_bytes(), "#FBBF24".as_bytes());
+    }
+    if mk_eq_s(lo, tl, "forest".as_bytes()) == 1 || mk_eq_s(lo, tl, "monokai".as_bytes()) == 1 {
+        return mp_set_theme(out, "#06120D".as_bytes(), "#11241B".as_bytes(), "#ECFDF3".as_bytes(), "#10B981".as_bytes(), "#A3E635".as_bytes(), "#06B6D4".as_bytes());
+    }
+    if mk_eq_s(lo, tl, "grape".as_bytes()) == 1 || mk_eq_s(lo, tl, "dracula".as_bytes()) == 1 || mk_eq_s(lo, tl, "neon".as_bytes()) == 1 {
+        return mp_set_theme(out, "#0F0A1C".as_bytes(), "#1F1733".as_bytes(), "#F6F1FF".as_bytes(), "#8B5CF6".as_bytes(), "#EC4899".as_bytes(), "#6366F1".as_bytes());
+    }
+    if mk_eq_s(lo, tl, "mono".as_bytes()) == 1 {
+        return mp_set_theme(out, "#09090B".as_bytes(), "#1C1C21".as_bytes(), "#FAFAFA".as_bytes(), "#A1A1AA".as_bytes(), "#E4E4E7".as_bytes(), "#52525B".as_bytes());
+    }
+    if mk_eq_s(lo, tl, "paper".as_bytes()) == 1 {
+        return mp_set_theme(out, "#F7F3EC".as_bytes(), "#E6DFD3".as_bytes(), "#1C1917".as_bytes(), "#EA580C".as_bytes(), "#E11D48".as_bytes(), "#D97706".as_bytes());
+    }
+    0
+}

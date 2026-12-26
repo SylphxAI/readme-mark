@@ -1,0 +1,335 @@
+// readme-mark/silex/mark_typing.sx — Byte-exact readme-typing-svg SMIL typewriter
+// (/typing and /?lines=) with deterministic FNV-1a shuffle & reduced-motion poster layer.
+
+fn mt_has_ci(p: u64, n: u64, sub: &[u8]) -> u64 {
+    let sl = sub.len();
+    if sl == 0 { return 1; }
+    if sl > n { return 0; }
+    let lim = n - sl + 1;
+    let mut i: u64 = 0;
+    while i < lim {
+        let mut ok: u64 = 1;
+        let mut j: u64 = 0;
+        while j < sl && ok == 1 {
+            if mk_ascii_lo(mk_ld_u8(p + i + j)) != mk_ascii_lo(sub[j] as u64) { ok = 0; }
+            j = j + 1;
+        }
+        if ok == 1 { return 1; }
+        i = i + 1;
+    }
+    0
+}
+
+fn mt_write_font_family(w: u64, fp: u64, fl: u64) {
+    if mk_eq_ci_s(fp, fl, "monospace".as_bytes()) == 1 || mk_eq_ci_s(fp, fl, "mono".as_bytes()) == 1 {
+        wb_s(w, "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace".as_bytes());
+        return;
+    }
+    if fl == 0 || mk_eq_ci_s(fp, fl, "sans".as_bytes()) == 1 {
+        wb_s(w, "Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif".as_bytes());
+        return;
+    }
+    let mono_hint = if mt_has_ci(fp, fl, "mono".as_bytes()) == 1
+        || mt_has_ci(fp, fl, "code".as_bytes()) == 1
+        || mt_has_ci(fp, fl, "consol".as_bytes()) == 1
+        || mt_has_ci(fp, fl, "courier".as_bytes()) == 1
+        || mt_has_ci(fp, fl, "menlo".as_bytes()) == 1
+        || mt_has_ci(fp, fl, "hack".as_bytes()) == 1
+        || mt_has_ci(fp, fl, "inconsolata".as_bytes()) == 1
+        || mt_has_ci(fp, fl, "terminal".as_bytes()) == 1
+        || mt_has_ci(fp, fl, "vt323".as_bytes()) == 1
+    { 1 } else { 0 };
+    wb_b(w, 39); wb_mem(w, fp, fl); wb_b(w, 39); wb_b(w, 44);
+    if mono_hint != 0 {
+        wb_s(w, "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace".as_bytes());
+    } else {
+        wb_s(w, "Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif".as_bytes());
+    }
+}
+
+fn mt_sanitize_font(src: u64, slen: u64, dst: u64, cap: u64) -> u64 {
+    let mut i: u64 = 0;
+    let mut o: u64 = 0;
+    while i < slen && o < cap {
+        let b = mk_ld_u8(src + i);
+        if mc_is_alnum(b) == 1 || b == 45 || b == 32 {
+            mk_st_u8(dst + o, b);
+            o = o + 1;
+        }
+        i = i + 1;
+    }
+    o
+}
+
+fn mt_is_valid_spacing(p: u64, n: u64) -> u64 {
+    if n == 0 || n > 24 { return 0; }
+    if mk_eq_s(p, n, "normal".as_bytes()) == 1 { return 1; }
+    let mut i: u64 = 0;
+    if mk_ld_u8(p) == 45 || mk_ld_u8(p) == 43 { i = 1; }
+    let mut digs: u64 = 0;
+    while i < n && (mc_is_digit(mk_ld_u8(p + i)) == 1 || mk_ld_u8(p + i) == 46) {
+        if mc_is_digit(mk_ld_u8(p + i)) == 1 { digs = digs + 1; }
+        i = i + 1;
+    }
+    if digs == 0 { return 0; }
+    let unit_p = p + i;
+    let unit_l = n - i;
+    if mk_eq_s(unit_p, unit_l, "px".as_bytes()) == 1
+        || mk_eq_s(unit_p, unit_l, "em".as_bytes()) == 1
+        || mk_eq_s(unit_p, unit_l, "rem".as_bytes()) == 1
+        || mk_eq_s(unit_p, unit_l, "ch".as_bytes()) == 1
+    { 1 } else { 0 }
+}
+
+fn mt_render(ar: u64, w: u64, qtbl: u64, qcnt: u64, raw_q_p: u64, raw_q_l: u64) {
+    let vp = ar + ST_SCRATCH + 6000;
+    let vl = ar + ST_SCRATCH + 6008;
+    let sep_buf = ar + ST_SCRATCH + 6016;
+    let mut sep_l: u64 = 1;
+    mk_st_u8(sep_buf, 59); // ';'
+    if mc_qget(qtbl, qcnt, "separator".as_bytes(), vp, vl) == 1 && sx_mem_load_u64(vl) > 0 {
+        let sl = sx_mem_load_u64(vl);
+        sep_l = if sl > 16 { 16 } else { sl };
+        mk_copy(sep_buf, sx_mem_load_u64(vp), sep_l);
+    }
+    // Split lines (max 32 entries * 16 B at ltbl)
+    let ltbl = ar + ST_SCRATCH + 6144;
+    let lbuf = ar + MK_TMP_OFF + 655360;
+    let mut lcnt: u64 = 0;
+    let mut src_p: u64 = 0;
+    let mut src_l: u64 = 0;
+    if mc_qget(qtbl, qcnt, "lines".as_bytes(), vp, vl) == 1 && sx_mem_load_u64(vl) > 0 {
+        src_p = sx_mem_load_u64(vp);
+        src_l = sx_mem_load_u64(vl);
+    } else if mc_qget(qtbl, qcnt, "text".as_bytes(), vp, vl) == 1 && sx_mem_load_u64(vl) > 0 {
+        src_l = mc_replace_nl(sx_mem_load_u64(vp), sx_mem_load_u64(vl), lbuf, 32768);
+        src_p = lbuf;
+        mk_st_u8(sep_buf, 10);
+        sep_l = 1;
+    }
+    if src_l > 0 {
+        if sep_l == 1 {
+            let sb = mk_ld_u8(sep_buf);
+            while src_l > 0 && mk_ld_u8(src_p + src_l - 1) == sb { src_l = src_l - 1; }
+        }
+        let mut pos: u64 = 0;
+        let mut done: u64 = 0;
+        while done == 0 && lcnt < 32 {
+            let mut found = MK_NEG1;
+            if sep_l == 1 { found = mk_find_byte(src_p + pos, src_l - pos, mk_ld_u8(sep_buf)); }
+            else {
+                // Multi-byte separator scan
+                let rem = src_l - pos;
+                let mut k: u64 = 0;
+                while k + sep_l <= rem && found == MK_NEG1 {
+                    if mk_eq_mem(src_p + pos + k, sep_l, sep_buf, sep_l) == 1 { found = k; }
+                    k = k + 1;
+                }
+            }
+            let seg_l = if found == MK_NEG1 { src_l - pos } else { found };
+            let cap_dst = lbuf + 40000 + lcnt * 600;
+            let cl = mc_cap_text(src_p + pos, seg_l, cap_dst, 580, 500);
+            let _ = sx_mem_store_u64(ltbl + lcnt * 16, cap_dst);
+            let _ = sx_mem_store_u64(ltbl + lcnt * 16 + 8, cl);
+            lcnt = lcnt + 1;
+            if found == MK_NEG1 { done = 1; } else { pos = pos + found + sep_l; }
+        }
+    }
+    if lcnt == 0 {
+        let dl = mk_copy_slice(lbuf + 40000, "Hello, world!".as_bytes());
+        let _ = sx_mem_store_u64(ltbl, lbuf + 40000);
+        let _ = sx_mem_store_u64(ltbl + 8, dl);
+        lcnt = 1;
+    }
+    // Deterministic Fisher-Yates shuffle when random=true
+    if mc_qget(qtbl, qcnt, "random".as_bytes(), vp, vl) == 1 && mc_parse_bool(sx_mem_load_u64(vp), sx_mem_load_u64(vl), 1, 0) == 1 {
+        let mut st = mk_fnv1a_32(raw_q_p, raw_q_l);
+        let mut i = lcnt;
+        while i > 1 {
+            i = i - 1;
+            st = (st * 1664525 + 1013904223) & 4294967295;
+            let j = st % (i + 1);
+            let tp = sx_mem_load_u64(ltbl + i * 16); let tl = sx_mem_load_u64(ltbl + i * 16 + 8);
+            let _ = sx_mem_store_u64(ltbl + i * 16, sx_mem_load_u64(ltbl + j * 16));
+            let _ = sx_mem_store_u64(ltbl + i * 16 + 8, sx_mem_load_u64(ltbl + j * 16 + 8));
+            let _ = sx_mem_store_u64(ltbl + j * 16, tp);
+            let _ = sx_mem_store_u64(ltbl + j * 16 + 8, tl);
+        }
+    }
+    let font_b = ar + ST_SCRATCH + 6700;
+    let mut font_l: u64 = 0;
+    if mc_qget(qtbl, qcnt, "font".as_bytes(), vp, vl) == 1 {
+        font_l = mt_sanitize_font(sx_mem_load_u64(vp), sx_mem_load_u64(vl), font_b, 64);
+    }
+    if font_l == 0 { font_l = mk_copy_slice(font_b, "monospace".as_bytes()); }
+    let num_b = ar + ST_SCRATCH + 6800;
+    let mut weight: u64 = 400;
+    if mc_qget(qtbl, qcnt, "weight".as_bytes(), vp, vl) == 1 && mc_parse_u64(sx_mem_load_u64(vp), sx_mem_load_u64(vl), num_b) == 1 {
+        let v = sx_mem_load_u64(num_b);
+        if v > 0 { weight = if v < 100 { 100 } else if v > 1000 { 1000 } else { v }; }
+    }
+    let mut size: u64 = 20;
+    if mc_qget(qtbl, qcnt, "size".as_bytes(), vp, vl) == 1 && mc_parse_u64(sx_mem_load_u64(vp), sx_mem_load_u64(vl), num_b) == 1 {
+        let v = sx_mem_load_u64(num_b);
+        if v > 0 { size = if v > 400 { 400 } else { v }; }
+    }
+    let mut width: u64 = 400;
+    if mc_qget(qtbl, qcnt, "width".as_bytes(), vp, vl) == 1 && mc_parse_u64(sx_mem_load_u64(vp), sx_mem_load_u64(vl), num_b) == 1 {
+        let v = sx_mem_load_u64(num_b);
+        if v > 0 { width = if v > 4000 { 4000 } else { v }; }
+    }
+    let mut height: u64 = 50;
+    if mc_qget(qtbl, qcnt, "height".as_bytes(), vp, vl) == 1 && mc_parse_u64(sx_mem_load_u64(vp), sx_mem_load_u64(vl), num_b) == 1 {
+        let v = sx_mem_load_u64(num_b);
+        if v > 0 { height = if v > 4000 { 4000 } else { v }; }
+    }
+    let mut duration: u64 = 5000;
+    if mc_qget(qtbl, qcnt, "duration".as_bytes(), vp, vl) == 1 && mc_parse_u64(sx_mem_load_u64(vp), sx_mem_load_u64(vl), num_b) == 1 {
+        let v = sx_mem_load_u64(num_b);
+        if v > 0 { duration = if v > 600000 { 600000 } else { v }; }
+    }
+    let mut pause: u64 = 0;
+    if mc_qget(qtbl, qcnt, "pause".as_bytes(), vp, vl) == 1 && mc_parse_u64(sx_mem_load_u64(vp), sx_mem_load_u64(vl), num_b) == 1 {
+        let v = sx_mem_load_u64(num_b);
+        pause = if v > 600000 { 600000 } else { v };
+    }
+    let c_ok = mc_qget(qtbl, qcnt, "center".as_bytes(), vp, vl);
+    let center = mc_parse_bool(sx_mem_load_u64(vp), sx_mem_load_u64(vl), c_ok, 0);
+    let vc_ok = mc_qget(qtbl, qcnt, "vCenter".as_bytes(), vp, vl);
+    let vcenter = mc_parse_bool(sx_mem_load_u64(vp), sx_mem_load_u64(vl), vc_ok, 0);
+    let ml_ok = mc_qget(qtbl, qcnt, "multiline".as_bytes(), vp, vl);
+    let multiline = mc_parse_bool(sx_mem_load_u64(vp), sx_mem_load_u64(vl), ml_ok, 0);
+    let rp_ok = mc_qget(qtbl, qcnt, "repeat".as_bytes(), vp, vl);
+    let repeat = mc_parse_bool(sx_mem_load_u64(vp), sx_mem_load_u64(vl), rp_ok, 1);
+    let cr_ok = mc_qget(qtbl, qcnt, "caret".as_bytes(), vp, vl);
+    let caret = mc_parse_bool(sx_mem_load_u64(vp), sx_mem_load_u64(vl), cr_ok, 1);
+    let col_b = ar + ST_SCRATCH + 6816;
+    let col_pres = mc_qget(qtbl, qcnt, "color".as_bytes(), vp, vl);
+    let mut col_l: u64 = 0;
+    if col_pres != 0 {
+        let cp0 = sx_mem_load_u64(vp); let cl0 = sx_mem_load_u64(vl);
+        let st0 = if cl0 > 0 && mk_ld_u8(cp0) == 35 { 1 } else { 0 };
+        let hl0 = cl0 - st0;
+        if hl0 == 6 || hl0 == 8 {
+            let mut hok: u64 = 1; let mut hi: u64 = 0;
+            while hi < hl0 && hok == 1 { if mc_is_hex(mk_ld_u8(cp0 + st0 + hi)) == 0 { hok = 0; } hi = hi + 1; }
+            if hok == 1 { mk_st_u8(col_b, 35); mk_copy(col_b + 1, cp0 + st0, hl0); col_l = hl0 + 1; }
+        }
+        if col_l == 0 { col_l = mp_css_color(ar, cp0, cl0, col_b); }
+    }
+    if col_l == 0 { col_l = mk_copy_slice(col_b, "#36BCF7".as_bytes()); }
+    let bg_b = ar + ST_SCRATCH + 6848;
+    let bg_pres = mc_qget(qtbl, qcnt, "background".as_bytes(), vp, vl);
+    let mut bg_l: u64 = 0;
+    if bg_pres != 0 { bg_l = mp_css_color(ar, sx_mem_load_u64(vp), sx_mem_load_u64(vl), bg_b); }
+    if bg_l == 0 { bg_l = mk_copy_slice(bg_b, "#00000000".as_bytes()); }
+    let sp_b = ar + ST_SCRATCH + 6880;
+    let mut sp_l: u64 = 0;
+    if mc_qget(qtbl, qcnt, "letterSpacing".as_bytes(), vp, vl) == 1 && mt_is_valid_spacing(sx_mem_load_u64(vp), sx_mem_load_u64(vl)) == 1 {
+        sp_l = sx_mem_load_u64(vl);
+        mk_copy(sp_b, sx_mem_load_u64(vp), sp_l);
+    }
+    if sp_l == 0 { sp_l = mk_copy_slice(sp_b, "normal".as_bytes()); }
+    let transp = if bg_l == 9 && mk_ends_s(bg_b, bg_l, "00".as_bytes()) == 1 { 1 } else { 0 };
+    // Emit SVG document matching readme-mark application/typing.rs byte-for-byte
+    wb_s(w, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"".as_bytes());
+    wb_u64(w, width); wb_s(w, "\" height=\"".as_bytes()); wb_u64(w, height);
+    wb_s(w, "\" viewBox=\"0 0 ".as_bytes()); wb_u64(w, width); wb_b(w, 32); wb_u64(w, height);
+    wb_s(w, "\" role=\"img\"><style>.mk-still{display:none}@media (prefers-reduced-motion:reduce){.mk-live{display:none}.mk-still{display:inline}}</style>".as_bytes());
+    if transp == 0 {
+        wb_s(w, "<rect width=\"100%\" height=\"100%\" fill=\"".as_bytes()); wb_mem(w, bg_b, bg_l); wb_s(w, "\"/>".as_bytes());
+    }
+    wb_s(w, "<g class=\"mk-live\">".as_bytes());
+    let last = lcnt - 1;
+    let mut i: u64 = 0;
+    while i < lcnt {
+        let lp = sx_mem_load_u64(ltbl + i * 16);
+        let ll = sx_mem_load_u64(ltbl + i * 16 + 8);
+        wb_s(w, "<path id=\"path".as_bytes()); wb_u64(w, i); wb_s(w, "\"><animate id=\"d".as_bytes()); wb_u64(w, i);
+        wb_s(w, "\" attributeName=\"d\" begin=\"".as_bytes());
+        if multiline != 0 {
+            wb_s(w, "0s".as_bytes());
+            if repeat != 0 { wb_s(w, ";d".as_bytes()); wb_u64(w, last); wb_s(w, ".end".as_bytes()); }
+            let next = i + 1;
+            let ldur = (duration + pause) * next;
+            let y = next * (size + 5);
+            wb_s(w, "\" dur=\"".as_bytes()); wb_u64(w, ldur);
+            wb_s(w, "ms\" fill=\"freeze\" values=\"m0,".as_bytes()); wb_u64(w, y);
+            wb_s(w, " h0 ; m0,".as_bytes()); wb_u64(w, y);
+            wb_s(w, " h0 ; m0,".as_bytes()); wb_u64(w, y);
+            wb_s(w, " h".as_bytes()); wb_u64(w, width);
+            wb_s(w, " ; m0,".as_bytes()); wb_u64(w, y);
+            wb_s(w, " h".as_bytes()); wb_u64(w, width);
+            wb_s(w, "\" keyTimes=\"0;".as_bytes()); wb_ratio(w, i, next); wb_b(w, 59);
+            wb_ratio(w, i * (duration + pause) + duration, ldur);
+            wb_s(w, ";1\"/>".as_bytes());
+        } else {
+            if i == 0 && repeat != 0 { wb_s(w, "0s;d".as_bytes()); wb_u64(w, last); wb_s(w, ".end".as_bytes()); }
+            else if i == 0 { wb_s(w, "0s".as_bytes()); }
+            else { wb_s(w, "d".as_bytes()); wb_u64(w, i - 1); wb_s(w, ".end".as_bytes()); }
+            let total = duration + pause;
+            let freeze = if repeat == 0 && i == last { 1 } else { 0 };
+            let y_x100 = height * 50;
+            wb_s(w, "\" dur=\"".as_bytes()); wb_u64(w, total);
+            wb_s(w, "ms\" fill=\"".as_bytes());
+            if freeze != 0 { wb_s(w, "freeze".as_bytes()); } else { wb_s(w, "remove".as_bytes()); }
+            wb_s(w, "\" calcMode=\"spline\" values=\"m0,".as_bytes()); wb_fixed2(w, y_x100);
+            wb_s(w, " h0 ; m0,".as_bytes()); wb_fixed2(w, y_x100);
+            wb_s(w, " h".as_bytes()); wb_u64(w, width);
+            wb_s(w, " ; m0,".as_bytes()); wb_fixed2(w, y_x100);
+            wb_s(w, " h".as_bytes()); wb_u64(w, width);
+            wb_s(w, " ; m0,".as_bytes()); wb_fixed2(w, y_x100);
+            wb_s(w, " h".as_bytes()); if freeze != 0 { wb_u64(w, width); } else { wb_b(w, 48); }
+            wb_s(w, "\" keyTimes=\"0;".as_bytes());
+            wb_ratio(w, duration * 4, total * 5); wb_b(w, 59);
+            wb_ratio(w, duration * 4 + pause * 5, total * 5);
+            wb_s(w, ";1\" keySplines=\"0 0 1 1;0 0 1 1;0.55 0 1 0.45\"/>".as_bytes());
+        }
+        wb_s(w, "</path><text font-family=\"".as_bytes());
+        mt_write_font_family(w, font_b, font_l);
+        wb_s(w, "\" fill=\"".as_bytes()); wb_mem(w, col_b, col_l);
+        wb_s(w, "\" font-size=\"".as_bytes()); wb_u64(w, size);
+        wb_s(w, "\" font-weight=\"".as_bytes()); wb_u64(w, weight);
+        wb_s(w, "\" dominant-baseline=\"".as_bytes());
+        if vcenter != 0 { wb_s(w, "middle".as_bytes()); } else { wb_s(w, "auto".as_bytes()); }
+        wb_s(w, "\" text-anchor=\"".as_bytes());
+        if center != 0 { wb_s(w, "middle".as_bytes()); } else { wb_s(w, "start".as_bytes()); }
+        wb_s(w, "\" letter-spacing=\"".as_bytes()); wb_mem(w, sp_b, sp_l);
+        wb_s(w, "\" x=\"".as_bytes());
+        if center != 0 { wb_s(w, "50%".as_bytes()); } else { wb_s(w, "0%".as_bytes()); }
+        wb_s(w, "\"><textPath href=\"#path".as_bytes()); wb_u64(w, i);
+        wb_s(w, "\" xlink:href=\"#path".as_bytes()); wb_u64(w, i);
+        wb_s(w, "\">".as_bytes()); wb_xml_esc(w, lp, ll);
+        if caret != 0 && (multiline == 0 || i == last) {
+            wb_s(w, "<tspan fill-opacity=\"1\" dx=\"2\">".as_bytes());
+            wb_b(w, 226); wb_b(w, 150); wb_b(w, 143);
+            wb_s(w, "<animate attributeName=\"fill-opacity\" values=\"1;0\" dur=\"1.1s\" begin=\"0s\" repeatCount=\"indefinite\" calcMode=\"discrete\"/></tspan>".as_bytes());
+        }
+        wb_s(w, "</textPath></text>".as_bytes());
+        i = i + 1;
+    }
+    wb_s(w, "</g><g class=\"mk-still\">".as_bytes());
+    let still_n = if multiline != 0 { lcnt } else { 1 };
+    let mut j: u64 = 0;
+    while j < still_n {
+        let lp = sx_mem_load_u64(ltbl + j * 16);
+        let ll = sx_mem_load_u64(ltbl + j * 16 + 8);
+        let sy_x100 = if multiline != 0 { (size + 5) * (j + 1) * 100 } else { height * 50 };
+        wb_s(w, "<text font-family=\"".as_bytes());
+        mt_write_font_family(w, font_b, font_l);
+        wb_s(w, "\" fill=\"".as_bytes()); wb_mem(w, col_b, col_l);
+        wb_s(w, "\" font-size=\"".as_bytes()); wb_u64(w, size);
+        wb_s(w, "\" font-weight=\"".as_bytes()); wb_u64(w, weight);
+        wb_s(w, "\" dominant-baseline=\"".as_bytes());
+        if vcenter != 0 { wb_s(w, "middle".as_bytes()); } else { wb_s(w, "auto".as_bytes()); }
+        wb_s(w, "\" text-anchor=\"".as_bytes());
+        if center != 0 { wb_s(w, "middle".as_bytes()); } else { wb_s(w, "start".as_bytes()); }
+        wb_s(w, "\" letter-spacing=\"".as_bytes()); wb_mem(w, sp_b, sp_l);
+        wb_s(w, "\" x=\"".as_bytes());
+        if center != 0 { wb_s(w, "50%".as_bytes()); } else { wb_s(w, "0%".as_bytes()); }
+        wb_s(w, "\" y=\"".as_bytes()); wb_fixed2(w, sy_x100);
+        wb_s(w, "\">".as_bytes()); wb_xml_esc(w, lp, ll); wb_s(w, "</text>".as_bytes());
+        j = j + 1;
+    }
+    wb_s(w, "</g></svg>".as_bytes());
+}

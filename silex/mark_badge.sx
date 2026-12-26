@@ -1,0 +1,467 @@
+// readme-mark/silex/mark_badge.sx — Byte-exact Shields badge composer
+// (flat, flat-square, plastic, pill, for-the-badge, social) + score progress ring + deploy dot-ring.
+
+const MB_FLAT: u64 = 0;
+const MB_FLAT_SQUARE: u64 = 1;
+const MB_PLASTIC: u64 = 2;
+const MB_FOR_THE_BADGE: u64 = 3;
+const MB_SOCIAL: u64 = 4;
+const MB_PILL: u64 = 5;
+
+// Badge spec struct (192 B at `b`):
+//   +0 style, +8 mono, +16 label_p, +24 label_l, +32 msg_p, +40 msg_l,
+//   +48 label_col_p, +56 label_col_l, +64 col_p, +72 col_l,
+//   +80 explicit_label_color, +88 has_ring, +96 ring_frac_x10000,
+//   +104 logo_kind (0=none, 1=image_uri, 2=brand_icon, 3=deploy_mark),
+//   +112 logo_w (px integer), +120 logo_ptr (href or brand entry), +128 logo_len,
+//   +136 logo_fill_p, +144 logo_fill_l.
+
+fn mb_parse_style(p: u64, n: u64) -> u64 {
+    if n == 0 { return MB_FLAT; }
+    if mk_eq_ci_s(p, n, "flat-square".as_bytes()) == 1 || mk_eq_ci_s(p, n, "flatsquare".as_bytes()) == 1 { return MB_FLAT_SQUARE; }
+    if mk_eq_ci_s(p, n, "plastic".as_bytes()) == 1 { return MB_PLASTIC; }
+    if mk_eq_ci_s(p, n, "for-the-badge".as_bytes()) == 1 || mk_eq_ci_s(p, n, "forthebadge".as_bytes()) == 1 { return MB_FOR_THE_BADGE; }
+    if mk_eq_ci_s(p, n, "social".as_bytes()) == 1 { return MB_SOCIAL; }
+    if mk_eq_ci_s(p, n, "pill".as_bytes()) == 1 { return MB_PILL; }
+    MB_FLAT
+}
+
+fn mb_height(style: u64) -> u64 {
+    if style == MB_PLASTIC { return 18; }
+    if style == MB_FOR_THE_BADGE { return 28; }
+    20
+}
+
+fn mb_radius_x100(style: u64) -> u64 {
+    if style == MB_FLAT { return 300; }
+    if style == MB_PLASTIC { return 400; }
+    if style == MB_SOCIAL { return 200; }
+    if style == MB_PILL { return 1000; }
+    0
+}
+
+fn mb_text_y(style: u64) -> u64 {
+    if style == MB_PLASTIC { return 130; }
+    if style == MB_FOR_THE_BADGE { return 175; }
+    140
+}
+
+fn mb_ring_d(style: u64) -> u64 {
+    if style == MB_FOR_THE_BADGE { return 14; }
+    if style == MB_PLASTIC { return 11; }
+    12
+}
+
+fn mb_is_light_ink(hex_p: u64, hex_l: u64) -> u64 {
+    if mp_brightness_x100(hex_p, hex_l) <= 69 { 1 } else { 0 }
+}
+
+fn mb_write_svg_open(w: u64, ws_x100: u64, h: u64) {
+    wb_s(w, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"".as_bytes());
+    wb_fixed2(w, ws_x100);
+    wb_s(w, "\" height=\"".as_bytes());
+    wb_u64(w, h);
+    wb_s(w, "\" viewBox=\"0 0 ".as_bytes());
+    wb_fixed2(w, ws_x100);
+    wb_b(w, 32);
+    wb_u64(w, h);
+    wb_s(w, "\" role=\"img\">".as_bytes());
+}
+
+fn mb_write_title(w: u64, lp: u64, ll: u64, mp: u64, ml: u64, upper: u64) {
+    wb_s(w, "<title>".as_bytes());
+    if ll == 0 {
+        if upper != 0 { wb_xml_esc_upper(w, mp, ml); } else { wb_xml_esc(w, mp, ml); }
+    } else if ml == 0 {
+        if upper != 0 { wb_xml_esc_upper(w, lp, ll); } else { wb_xml_esc(w, lp, ll); }
+    } else {
+        if upper != 0 { wb_xml_esc_upper(w, lp, ll); } else { wb_xml_esc(w, lp, ll); }
+        wb_s(w, ": ".as_bytes());
+        if upper != 0 { wb_xml_esc_upper(w, mp, ml); } else { wb_xml_esc(w, mp, ml); }
+    }
+    wb_s(w, "</title>".as_bytes());
+}
+
+fn mb_write_text_group_open(w: u64, style: u64, mono: u64) {
+    if style == MB_SOCIAL {
+        wb_s(w, "<g fill=\"#333\" text-anchor=\"middle\" font-family=\"".as_bytes());
+        if mono != 0 { wb_s(w, "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace".as_bytes()); }
+        else { wb_s(w, "Helvetica Neue,Helvetica,Arial,sans-serif".as_bytes()); }
+        wb_s(w, "\" text-rendering=\"geometricPrecision\" font-weight=\"700\" font-size=\"110px\">".as_bytes());
+    } else if style == MB_FOR_THE_BADGE {
+        wb_s(w, "<g fill=\"#fff\" text-anchor=\"middle\" font-family=\"".as_bytes());
+        if mono != 0 { wb_s(w, "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace".as_bytes()); }
+        else { wb_s(w, "Verdana,Geneva,DejaVu Sans,sans-serif".as_bytes()); }
+        wb_s(w, "\" text-rendering=\"geometricPrecision\" font-size=\"100\">".as_bytes());
+    } else {
+        wb_s(w, "<g fill=\"#fff\" text-anchor=\"middle\" font-family=\"".as_bytes());
+        if mono != 0 { wb_s(w, "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace".as_bytes()); }
+        else { wb_s(w, "Verdana,Geneva,DejaVu Sans,sans-serif".as_bytes()); }
+        wb_s(w, "\" text-rendering=\"geometricPrecision\" font-size=\"110\">".as_bytes());
+    }
+}
+
+fn mb_write_logo(w: u64, b: u64, x_x100: u64, h: u64) {
+    let kind = sx_mem_load_u64(b + 104);
+    if kind == 0 { return; }
+    let lw = sx_mem_load_u64(b + 112);
+    let y_x100 = (h * 100 - 1400) / 2;
+    if kind == 1 {
+        wb_s(w, "<image x=\"".as_bytes()); wb_fixed2(w, x_x100);
+        wb_s(w, "\" y=\"".as_bytes()); wb_fixed2(w, y_x100);
+        wb_s(w, "\" width=\"".as_bytes()); wb_u64(w, lw);
+        wb_s(w, "\" height=\"14\" href=\"".as_bytes());
+        wb_mem(w, sx_mem_load_u64(b + 120), sx_mem_load_u64(b + 128));
+        wb_s(w, "\"/>".as_bytes());
+    } else if kind == 2 {
+        let ep = sx_mem_load_u64(b + 120);
+        let gx_x100 = x_x100 + (lw * 100 - 1400) / 2;
+        wb_s(w, "<path transform=\"translate(".as_bytes());
+        wb_fixed2(w, gx_x100);
+        wb_b(w, 32);
+        wb_fixed2(w, y_x100);
+        wb_s(w, ") scale(0.5833333333333334)\" fill=\"".as_bytes());
+        wb_mem(w, sx_mem_load_u64(b + 136), sx_mem_load_u64(b + 144));
+        wb_s(w, "\" d=\"".as_bytes());
+        wb_mem(w, sx_mem_load_u64(ep + 48), sx_mem_load_u64(ep + 56));
+        wb_s(w, "\"/>".as_bytes());
+    } else if kind == 3 {
+        let cx_x100 = x_x100 + 700;
+        let cy_x100 = h * 50;
+        wb_s(w, "<circle cx=\"".as_bytes()); wb_fixed2(w, cx_x100);
+        wb_s(w, "\" cy=\"".as_bytes()); wb_fixed2(w, cy_x100);
+        wb_s(w, "\" r=\"2.5\" fill=\"#fff\"/><circle cx=\"".as_bytes()); wb_fixed2(w, cx_x100);
+        wb_s(w, "\" cy=\"".as_bytes()); wb_fixed2(w, cy_x100);
+        wb_s(w, "\" r=\"5.75\" fill=\"none\" stroke=\"#fff\" stroke-width=\"1.5\"/>".as_bytes());
+    }
+}
+
+fn mb_write_ring(w: u64, x_x100: u64, cy_x100: u64, d: u64, frac_x10000: u64, bg_p: u64, bg_l: u64, social: u64) {
+    let r_x100 = (d * 100 - 200) / 2;
+    let cx_x100 = x_x100 + d * 50;
+    let light = mb_is_light_ink(bg_p, bg_l);
+    wb_s(w, "<circle cx=\"".as_bytes()); wb_fixed2(w, cx_x100);
+    wb_s(w, "\" cy=\"".as_bytes()); wb_fixed2(w, cy_x100);
+    wb_s(w, "\" r=\"".as_bytes()); wb_fixed2(w, r_x100);
+    wb_s(w, "\" fill=\"none\" stroke=\"".as_bytes());
+    if social != 0 { wb_s(w, "#e1e4e8".as_bytes()); }
+    else if light != 0 { wb_s(w, "rgba(255,255,255,.35)".as_bytes()); }
+    else { wb_s(w, "rgba(0,0,0,.18)".as_bytes()); }
+    wb_s(w, "\" stroke-width=\"2\"/>".as_bytes());
+    if frac_x10000 > 0 {
+        wb_s(w, "<circle cx=\"".as_bytes()); wb_fixed2(w, cx_x100);
+        wb_s(w, "\" cy=\"".as_bytes()); wb_fixed2(w, cy_x100);
+        wb_s(w, "\" r=\"".as_bytes()); wb_fixed2(w, r_x100);
+        wb_s(w, "\" fill=\"none\" stroke=\"".as_bytes());
+        if social != 0 { wb_mem(w, bg_p, bg_l); }
+        else if light != 0 { wb_s(w, "#fff".as_bytes()); }
+        else { wb_s(w, "#333".as_bytes()); }
+        wb_s(w, "\" stroke-width=\"2\"".as_bytes());
+        if frac_x10000 < 10000 {
+            // TAU * r in hundredths: r_x100 is r*100, so 6283185 * r_x100 / 1000000 = TAU*r*100 (3142 for r=5 -> 31.42).
+            let c_x100 = mk_div_round(6283185 * r_x100, 1000000);
+            let arc_x100 = mk_div_round(6283185 * r_x100 * frac_x10000, 10000000000);
+            wb_s(w, " stroke-linecap=\"round\" stroke-dasharray=\"".as_bytes());
+            wb_fixed2(w, arc_x100); wb_b(w, 32); wb_fixed2(w, c_x100);
+            wb_s(w, "\" transform=\"rotate(-90 ".as_bytes());
+            wb_fixed2(w, cx_x100); wb_b(w, 32); wb_fixed2(w, cy_x100);
+            wb_s(w, ")\"".as_bytes());
+        }
+        wb_s(w, "/>".as_bytes());
+    }
+}
+
+fn mb_write_text_run(w: u64, style: u64, cx_x100: u64, tw_x100: u64, tp: u64, tl: u64, bg_p: u64, bg_l: u64) {
+    let x10 = cx_x100 * 10;
+    let l10 = tw_x100 * 10;
+    let y = mb_text_y(style);
+    let light = mb_is_light_ink(bg_p, bg_l);
+    if style == MB_FLAT || style == MB_PLASTIC {
+        wb_s(w, "<g transform=\"scale(.1)\"><g aria-hidden=\"true\" fill=\"".as_bytes());
+        if light != 0 { wb_s(w, "#010101".as_bytes()); } else { wb_s(w, "#ccc".as_bytes()); }
+        wb_s(w, "\"><text x=\"".as_bytes()); wb_fixed2(w, x10);
+        wb_s(w, "\" y=\"".as_bytes()); wb_u64(w, y + 10);
+        wb_s(w, "\" fill-opacity=\".8\" filter=\"url(#blur)\" textLength=\"".as_bytes()); wb_fixed2(w, l10);
+        wb_s(w, "\">".as_bytes()); wb_xml_esc(w, tp, tl);
+        wb_s(w, "</text><text x=\"".as_bytes()); wb_fixed2(w, x10);
+        wb_s(w, "\" y=\"".as_bytes()); wb_u64(w, y + 10);
+        wb_s(w, "\" fill-opacity=\".3\" textLength=\"".as_bytes()); wb_fixed2(w, l10);
+        wb_s(w, "\">".as_bytes()); wb_xml_esc(w, tp, tl);
+        wb_s(w, "</text></g><text x=\"".as_bytes()); wb_fixed2(w, x10);
+        wb_s(w, "\" y=\"".as_bytes()); wb_u64(w, y);
+        wb_s(w, "\" textLength=\"".as_bytes()); wb_fixed2(w, l10);
+        if light == 0 { wb_s(w, "\" fill=\"#333".as_bytes()); }
+        wb_s(w, "\">".as_bytes()); wb_xml_esc(w, tp, tl);
+        wb_s(w, "</text></g>".as_bytes());
+    } else {
+        wb_s(w, "<text x=\"".as_bytes()); wb_fixed2(w, x10);
+        wb_s(w, "\" y=\"".as_bytes()); wb_u64(w, y);
+        wb_s(w, "\" transform=\"scale(.1)\" textLength=\"".as_bytes()); wb_fixed2(w, l10);
+        if light == 0 { wb_s(w, "\" fill=\"#333".as_bytes()); }
+        wb_s(w, "\">".as_bytes()); wb_xml_esc(w, tp, tl);
+        wb_s(w, "</text>".as_bytes());
+    }
+}
+
+fn mb_compose_flat(ar: u64, w: u64, b: u64) {
+    let st = sx_mem_load_u64(b);
+    let mono = sx_mem_load_u64(b + 8);
+    let lp = sx_mem_load_u64(b + 16); let ll = sx_mem_load_u64(b + 24);
+    let mp = sx_mem_load_u64(b + 32); let ml = sx_mem_load_u64(b + 40);
+    let lcp = sx_mem_load_u64(b + 48); let lcl = sx_mem_load_u64(b + 56);
+    let cp = sx_mem_load_u64(b + 64); let cl = sx_mem_load_u64(b + 72);
+    let expl_lc = sx_mem_load_u64(b + 80);
+    let has_ring = sx_mem_load_u64(b + 88);
+    let ring_f = sx_mem_load_u64(b + 96);
+    let has_logo = if sx_mem_load_u64(b + 104) != 0 { 1 } else { 0 };
+    let logo_pad: u64 = if has_logo != 0 && ll > 0 { 300 } else { 0 };
+    let logo_w = if has_logo != 0 { sx_mem_load_u64(b + 112) * 100 + logo_pad } else { 0 };
+    let has_label = if ll > 0 || expl_lc != 0 { 1 } else { 0 };
+    let has_msg = if ml > 0 { 1 } else { 0 };
+    let h = mb_height(st);
+    let label_w = if ll > 0 { mw_measure_x100(ar, lp, ll, st, 0, mono) } else { 0 };
+    let msg_w = mw_measure_x100(ar, mp, ml, st, 1, mono);
+    let ring_d = mb_ring_d(st);
+    let ring_slot = if has_ring != 0 { (ring_d + 3) * 100 } else { 0 };
+    let left = if has_label != 0 { label_w + 1000 + logo_w } else { 0 };
+    // Signed msg_margin matching Rust `left - (1 if has_msg else 0) + (logo_w+5 if !has_label && has_logo else 1 if !has_label else 0)`.
+    let mut msg_margin = left;
+    if has_label == 0 {
+        if has_logo != 0 { msg_margin = msg_margin + logo_w + (if has_msg != 0 { 400 } else { 500 }); }
+        else if has_msg == 0 { msg_margin = msg_margin + 100; }
+    } else if has_msg != 0 && msg_margin >= 100 {
+        msg_margin = msg_margin - 100;
+    }
+    msg_margin = msg_margin + ring_slot;
+    let mut right = msg_w + 1000 + ring_slot;
+    if has_logo != 0 && has_label == 0 {
+        right = right + logo_w + (if has_msg != 0 { 400 } else { 0 });
+    }
+    let tw = left + right;
+    let lf_p = if has_label != 0 || has_logo != 0 { lcp } else { cp };
+    let lf_l = if has_label != 0 || has_logo != 0 { lcl } else { cl };
+    mb_write_svg_open(w, tw, h);
+    mb_write_title(w, lp, ll, mp, ml, 0);
+    if st == MB_FLAT {
+        wb_s(w, "<filter id=\"blur\"><feGaussianBlur stdDeviation=\"16\"/></filter><linearGradient id=\"s\" x2=\"0\" y2=\"100%\"><stop offset=\"0\" stop-color=\"#bbb\" stop-opacity=\".1\"/><stop offset=\"1\" stop-opacity=\".1\"/></linearGradient>".as_bytes());
+    } else if st == MB_PLASTIC {
+        wb_s(w, "<filter id=\"blur\"><feGaussianBlur stdDeviation=\"16\"/></filter><linearGradient id=\"s\" x2=\"0\" y2=\"100%\"><stop offset=\"0\" stop-color=\"#fff\" stop-opacity=\".7\"/><stop offset=\".1\" stop-color=\"#aaa\" stop-opacity=\".1\"/><stop offset=\".9\" stop-color=\"#000\" stop-opacity=\".3\"/><stop offset=\"1\" stop-color=\"#000\" stop-opacity=\".5\"/></linearGradient>".as_bytes());
+    }
+    let rad = mb_radius_x100(st);
+    if rad > 0 {
+        wb_s(w, "<clipPath id=\"r\"><rect width=\"".as_bytes()); wb_fixed2(w, tw);
+        wb_s(w, "\" height=\"".as_bytes()); wb_u64(w, h);
+        wb_s(w, "\" rx=\"".as_bytes()); wb_fixed2(w, rad);
+        wb_s(w, "\"/></clipPath><g clip-path=\"url(#r)\">".as_bytes());
+    } else {
+        wb_s(w, "<g shape-rendering=\"crispEdges\">".as_bytes());
+    }
+    wb_s(w, "<rect width=\"".as_bytes()); wb_fixed2(w, left);
+    wb_s(w, "\" height=\"".as_bytes()); wb_u64(w, h);
+    wb_s(w, "\" fill=\"".as_bytes()); wb_mem(w, lf_p, lf_l);
+    wb_s(w, "\"/><rect x=\"".as_bytes()); wb_fixed2(w, left);
+    wb_s(w, "\" width=\"".as_bytes()); wb_fixed2(w, right);
+    wb_s(w, "\" height=\"".as_bytes()); wb_u64(w, h);
+    wb_s(w, "\" fill=\"".as_bytes()); wb_mem(w, cp, cl); wb_s(w, "\"/>".as_bytes());
+    if st == MB_FLAT || st == MB_PLASTIC {
+        wb_s(w, "<rect width=\"".as_bytes()); wb_fixed2(w, tw);
+        wb_s(w, "\" height=\"".as_bytes()); wb_u64(w, h);
+        wb_s(w, "\" fill=\"url(#s)\"/>".as_bytes());
+    }
+    wb_s(w, "</g>".as_bytes());
+    mb_write_text_group_open(w, st, mono);
+    mb_write_logo(w, b, 500, h);
+    if has_ring != 0 {
+        let rx = if msg_margin + 200 >= ring_d * 100 { msg_margin + 200 - ring_d * 100 } else { 0 };
+        mb_write_ring(w, rx, h * 50, ring_d, ring_f, cp, cl, 0);
+    }
+    if ll > 0 {
+        let cx = logo_w + 600 + label_w / 2;
+        mb_write_text_run(w, st, cx, label_w, lp, ll, lf_p, lf_l);
+    }
+    if has_msg != 0 {
+        let cx = msg_margin + 500 + msg_w / 2;
+        mb_write_text_run(w, st, cx, msg_w, mp, ml, cp, cl);
+    }
+    wb_s(w, "</g></svg>".as_bytes());
+}
+
+fn mb_compose_ftb(ar: u64, w: u64, b: u64) {
+    let mono = sx_mem_load_u64(b + 8);
+    let lp = sx_mem_load_u64(b + 16); let ll = sx_mem_load_u64(b + 24);
+    let mp = sx_mem_load_u64(b + 32); let ml = sx_mem_load_u64(b + 40);
+    let lcp = sx_mem_load_u64(b + 48); let lcl = sx_mem_load_u64(b + 56);
+    let cp = sx_mem_load_u64(b + 64); let cl = sx_mem_load_u64(b + 72);
+    let expl_lc = sx_mem_load_u64(b + 80);
+    let has_ring = sx_mem_load_u64(b + 88);
+    let ring_f = sx_mem_load_u64(b + 96);
+    let has_logo = if sx_mem_load_u64(b + 104) != 0 { 1 } else { 0 };
+    let logo_w = if has_logo != 0 { sx_mem_load_u64(b + 112) * 100 } else { 0 };
+    let up_l = ar + ST_SCRATCH + 4096;
+    let up_m = ar + ST_SCRATCH + 4608;
+    let mut i: u64 = 0;
+    while i < ll { mk_st_u8(up_l + i, mk_ascii_hi(mk_ld_u8(lp + i))); i = i + 1; }
+    i = 0;
+    while i < ml { mk_st_u8(up_m + i, mk_ascii_hi(mk_ld_u8(mp + i))); i = i + 1; }
+    let label_tw = mw_measure_x100(ar, up_l, ll, MB_FOR_THE_BADGE, 0, mono);
+    let msg_tw = mw_measure_x100(ar, up_m, ml, MB_FOR_THE_BADGE, 1, mono);
+    let has_label = if ll > 0 { 1 } else { 0 };
+    let needs_lrect = if has_label != 0 || (has_logo != 0 && expl_lc != 0) { 1 } else { 0 };
+    let gutter: u64 = 600;
+    let lmin_x = if has_logo != 0 { 900 + logo_w + gutter } else { 1200 };
+    let mut lrw: u64 = 0;
+    let mut mmin_x: u64 = 1200;
+    let mut mrw: u64 = 2400 + msg_tw;
+    if needs_lrect != 0 {
+        lrw = if has_label != 0 { lmin_x + label_tw + 1200 } else { 1800 + logo_w };
+        mmin_x = lrw + 1200;
+    } else if has_logo != 0 {
+        mmin_x = 1200 + logo_w + gutter;
+        mrw = 2400 + logo_w + gutter + msg_tw;
+    }
+    let ring_d = mb_ring_d(MB_FOR_THE_BADGE);
+    let ring_slot = if has_ring != 0 { (ring_d + 3) * 100 } else { 0 };
+    mmin_x = mmin_x + ring_slot;
+    mrw = mrw + ring_slot;
+    let tw = lrw + mrw;
+    mb_write_svg_open(w, tw, 28);
+    mb_write_title(w, up_l, ll, up_m, ml, 0);
+    wb_s(w, "<g shape-rendering=\"crispEdges\">".as_bytes());
+    if needs_lrect != 0 {
+        wb_s(w, "<rect width=\"".as_bytes()); wb_fixed2(w, lrw);
+        wb_s(w, "\" height=\"28\" fill=\"".as_bytes()); wb_mem(w, lcp, lcl); wb_s(w, "\"/>".as_bytes());
+    }
+    wb_s(w, "<rect x=\"".as_bytes()); wb_fixed2(w, lrw);
+    wb_s(w, "\" width=\"".as_bytes()); wb_fixed2(w, mrw);
+    wb_s(w, "\" height=\"28\" fill=\"".as_bytes()); wb_mem(w, cp, cl); wb_s(w, "\"/></g>".as_bytes());
+    mb_write_text_group_open(w, MB_FOR_THE_BADGE, mono);
+    mb_write_logo(w, b, 900, 28);
+    if has_ring != 0 {
+        mb_write_ring(w, mmin_x - 300 - ring_d * 100, 1400, ring_d, ring_f, cp, cl, 0);
+    }
+    if has_label != 0 {
+        let cx = lmin_x * 10 + label_tw * 5;
+        let l10 = label_tw * 10;
+        wb_s(w, "<text x=\"".as_bytes()); wb_fixed2(w, cx);
+        wb_s(w, "\" y=\"175\" transform=\"scale(.1)\" textLength=\"".as_bytes()); wb_fixed2(w, l10);
+        if mb_is_light_ink(lcp, lcl) == 0 { wb_s(w, "\" fill=\"#333".as_bytes()); }
+        wb_s(w, "\">".as_bytes()); wb_xml_esc(w, up_l, ll); wb_s(w, "</text>".as_bytes());
+    }
+    wb_s(w, "<text transform=\"scale(.1)\" x=\"".as_bytes()); wb_fixed2(w, mmin_x * 10 + msg_tw * 5);
+    wb_s(w, "\" y=\"175\" textLength=\"".as_bytes()); wb_fixed2(w, msg_tw * 10);
+    wb_s(w, "\" font-weight=\"bold\"".as_bytes());
+    if mb_is_light_ink(cp, cl) == 0 { wb_s(w, " fill=\"#333\"".as_bytes()); }
+    wb_s(w, ">".as_bytes()); wb_xml_esc(w, up_m, ml); wb_s(w, "</text></g></svg>".as_bytes());
+}
+
+fn mb_compose_social(ar: u64, w: u64, b: u64) {
+    let mono = sx_mem_load_u64(b + 8);
+    let lp = sx_mem_load_u64(b + 16); let ll = sx_mem_load_u64(b + 24);
+    let mp = sx_mem_load_u64(b + 32); let ml = sx_mem_load_u64(b + 40);
+    let cp = sx_mem_load_u64(b + 64); let cl = sx_mem_load_u64(b + 72);
+    let has_ring = sx_mem_load_u64(b + 88);
+    let ring_f = sx_mem_load_u64(b + 96);
+    let has_logo = if sx_mem_load_u64(b + 104) != 0 { 1 } else { 0 };
+    let logo_w = if has_logo != 0 { sx_mem_load_u64(b + 112) * 100 + (if ll > 0 { 300 } else { 0 }) } else { 0 };
+    let cap_l = ar + ST_SCRATCH + 4096;
+    if ll > 0 {
+        mk_st_u8(cap_l, mk_ascii_hi(mk_ld_u8(lp)));
+        if ll > 1 { mk_copy(cap_l + 1, lp + 1, ll - 1); }
+    }
+    let label_tw = mw_measure_x100(ar, cap_l, ll, MB_SOCIAL, 0, mono);
+    let msg_tw = mw_measure_x100(ar, mp, ml, MB_SOCIAL, 1, mono);
+    let ring_d = mb_ring_d(MB_SOCIAL);
+    let ring_slot = if has_ring != 0 { (ring_d + 3) * 100 } else { 0 };
+    let lrw = label_tw + logo_w + 1000;
+    let mrw = msg_tw + 800 + ring_slot;
+    let has_msg = if ml > 0 { 1 } else { 0 };
+    let tw = lrw + 100 + (if has_msg != 0 { 600 + mrw } else { 0 });
+    mb_write_svg_open(w, tw, 20);
+    mb_write_title(w, cap_l, ll, mp, ml, 0);
+    wb_s(w, "<linearGradient id=\"a\" x2=\"0\" y2=\"100%\"><stop offset=\"0\" stop-color=\"#fcfcfc\" stop-opacity=\"0\"/><stop offset=\"1\" stop-opacity=\".1\"/></linearGradient><g stroke=\"#d5d5d5\"><rect stroke=\"none\" fill=\"#fcfcfc\" x=\".5\" y=\".5\" width=\"".as_bytes());
+    wb_fixed2(w, lrw); wb_s(w, "\" height=\"19\" rx=\"2\"/>".as_bytes());
+    let bx = lrw + 600;
+    if has_msg != 0 {
+        wb_s(w, "<rect x=\"".as_bytes()); wb_fixed2(w, bx + 50);
+        wb_s(w, "\" y=\".5\" width=\"".as_bytes()); wb_fixed2(w, mrw);
+        wb_s(w, "\" height=\"19\" rx=\"2\" fill=\"#fafafa\"/><rect x=\"".as_bytes()); wb_fixed2(w, bx);
+        wb_s(w, "\" y=\"7.5\" width=\".5\" height=\"5\" stroke=\"#fafafa\"/><path d=\"M".as_bytes());
+        wb_fixed2(w, bx + 50); wb_s(w, " 6.5 l-3 3v1 l3 3\" fill=\"#fafafa\"/>".as_bytes());
+    }
+    wb_s(w, "</g>".as_bytes());
+    mb_write_logo(w, b, 500, 20);
+    if has_ring != 0 && has_msg != 0 {
+        mb_write_ring(w, bx + 450, 1000, ring_d, ring_f, cp, cl, 1);
+    }
+    mb_write_text_group_open(w, MB_SOCIAL, mono);
+    wb_s(w, "<rect stroke=\"#d5d5d5\" fill=\"url(#a)\" x=\".5\" y=\".5\" width=\"".as_bytes());
+    wb_fixed2(w, lrw); wb_s(w, "\" height=\"19\" rx=\"2\"/>".as_bytes());
+    let lcx = (logo_w + 500) * 10 + label_tw * 5;
+    wb_s(w, "<text aria-hidden=\"true\" x=\"".as_bytes()); wb_fixed2(w, lcx);
+    wb_s(w, "\" y=\"150\" fill=\"#fff\" transform=\"scale(.1)\" textLength=\"".as_bytes()); wb_fixed2(w, label_tw * 10);
+    wb_s(w, "\">".as_bytes()); wb_xml_esc(w, cap_l, ll);
+    wb_s(w, "</text><text x=\"".as_bytes()); wb_fixed2(w, lcx);
+    wb_s(w, "\" y=\"140\" transform=\"scale(.1)\" textLength=\"".as_bytes()); wb_fixed2(w, label_tw * 10);
+    wb_s(w, "\">".as_bytes()); wb_xml_esc(w, cap_l, ll); wb_s(w, "</text>".as_bytes());
+    if has_msg != 0 {
+        let mcx = (bx + ring_slot + 400) * 10 + msg_tw * 5;
+        wb_s(w, "<text aria-hidden=\"true\" x=\"".as_bytes()); wb_fixed2(w, mcx);
+        wb_s(w, "\" y=\"150\" fill=\"#fff\" transform=\"scale(.1)\" textLength=\"".as_bytes()); wb_fixed2(w, msg_tw * 10);
+        wb_s(w, "\">".as_bytes()); wb_xml_esc(w, mp, ml);
+        wb_s(w, "</text><text x=\"".as_bytes()); wb_fixed2(w, mcx);
+        wb_s(w, "\" y=\"140\" transform=\"scale(.1)\" textLength=\"".as_bytes()); wb_fixed2(w, msg_tw * 10);
+        wb_s(w, "\">".as_bytes()); wb_xml_esc(w, mp, ml); wb_s(w, "</text>".as_bytes());
+    }
+    wb_s(w, "</g></svg>".as_bytes());
+}
+
+fn mb_compose(ar: u64, w: u64, b: u64) {
+    let st = sx_mem_load_u64(b);
+    if st == MB_FOR_THE_BADGE { mb_compose_ftb(ar, w, b); }
+    else if st == MB_SOCIAL { mb_compose_social(ar, w, b); }
+    else { mb_compose_flat(ar, w, b); }
+}
+
+// Resolve Shields logo into badge struct `b`.
+fn mb_attach_logo(ar: u64, b: u64, logo_p: u64, logo_l: u64, lcol_p: u64, lcol_l: u64, lcol_ok: u64, lwid_p: u64, lwid_l: u64, lwid_ok: u64) {
+    let _ = sx_mem_store_u64(b + 104, 0);
+    if logo_l == 0 { return; }
+    let st = sx_mem_load_u64(b);
+    let lw_buf = ar + ST_SCRATCH + 5200;
+    let mut lw: u64 = 14;
+    if lwid_ok != 0 && mc_parse_u64(lwid_p, lwid_l, lw_buf) == 1 {
+        let v = sx_mem_load_u64(lw_buf);
+        lw = if v < 1 { 1 } else if v > 64 { 64 } else { v };
+    }
+    let uri_dst = ar + MK_TMP_OFF + 524288;
+    let ul = mc_data_uri_logo(logo_p, logo_l, uri_dst, 8192);
+    if ul > 0 {
+        let _ = sx_mem_store_u64(b + 104, 1);
+        let _ = sx_mem_store_u64(b + 112, lw);
+        let _ = sx_mem_store_u64(b + 120, uri_dst);
+        let _ = sx_mem_store_u64(b + 128, ul);
+        return;
+    }
+    let ep = mi_lookup_brand(ar, logo_p, logo_l);
+    if ep == 0 { return; }
+    let fill_dst = ar + ST_SCRATCH + 5216;
+    let mut fl: u64 = 0;
+    if lcol_ok != 0 { fl = mp_css_color(ar, lcol_p, lcol_l, fill_dst); }
+    if fl == 0 {
+        let bh = sx_mem_load_u64(ep + 16);
+        let bhl = sx_mem_load_u64(ep + 24);
+        let tmp_h = ar + ST_SCRATCH + 5248;
+        mk_st_u8(tmp_h, 35);
+        let mut j: u64 = 0;
+        while j < bhl && j < 6 { mk_st_u8(tmp_h + 1 + j, mk_ascii_lo(mk_ld_u8(bh + j))); j = j + 1; }
+        let br = mp_brightness_x100(tmp_h, 7);
+        if st == MB_SOCIAL && br >= 60 { fl = mk_copy_slice(fill_dst, "#333333".as_bytes()); }
+        else if st != MB_SOCIAL && br <= 40 { fl = mk_copy_slice(fill_dst, "#f5f5f5".as_bytes()); }
+        else { fl = mk_copy_slice(fill_dst, "#000000".as_bytes()); mk_copy(fill_dst, tmp_h, 7); fl = 7; }
+    }
+    let _ = sx_mem_store_u64(b + 104, 2);
+    let _ = sx_mem_store_u64(b + 112, lw);
+    let _ = sx_mem_store_u64(b + 120, ep);
+    let _ = sx_mem_store_u64(b + 136, fill_dst);
+    let _ = sx_mem_store_u64(b + 144, fl);
+}

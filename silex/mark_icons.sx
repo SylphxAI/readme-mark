@@ -1,0 +1,263 @@
+// readme-mark/silex/mark_icons.sx — Runtime startup loader & open-addressing hash table
+// for data/simple-icons.tsv (~3,600 brand glyphs + alt-keys) and data/skill-icons.tsv.
+// Zero hardcoded icon dumps in .sx; reads real data/*.tsv at startup.
+
+const MI_SLOT_CNT: u64 = 16384; // power of 2; ~3600 slugs + ~1200 alts -> <0.35 load factor
+const MI_SLOT_MASK: u64 = 16383;
+const MI_ENTRY_SZ: u64 = 64;    // +0 slug_p, +8 slug_l, +16 hex_p, +24 hex_l, +32 title_p, +40 title_l, +48 path_p, +56 path_l
+const MI_MAX_ICONS: u64 = 8192;
+// Hash table layout at ar + MK_IDX_OFF (2 MiB):
+//   +0       .. +524287 : MI_MAX_ICONS (8192) * 64 B icon entries
+//   +524288  .. +786431 : MI_SLOT_CNT (16384) * 16 B hash slots: (key_p, key_l, entry_idx+1 packed in 2 u32? no: 24 B!)
+//   Use 32 B slots -> 524288 B at +524288 (16384 * 32 = 524288 B -> total 1 MiB, fits easily in 2 MiB!).
+const MI_HT_OFF: u64 = 524288;
+
+fn mi_ht_put(ar: u64, key_p: u64, key_l: u64, idx: u64) {
+    if key_l == 0 { return; }
+    let ht = ar + MK_IDX_OFF + MI_HT_OFF;
+    let h = mk_fnv1a_64_ci(key_p, key_l);
+    let mut slot = h & MI_SLOT_MASK;
+    let mut probes: u64 = 0;
+    while probes < MI_SLOT_CNT {
+        let sp = ht + slot * 32;
+        let cur_l = sx_mem_load_u64(sp + 8);
+        if cur_l == 0 {
+            let _ = sx_mem_store_u64(sp, key_p);
+            let _ = sx_mem_store_u64(sp + 8, key_l);
+            let _ = sx_mem_store_u64(sp + 16, idx);
+            return;
+        }
+        if mk_eq_ci_mem(sx_mem_load_u64(sp), cur_l, key_p, key_l) == 1 {
+            return; // first insert wins (canonical slug > alt key)
+        }
+        slot = (slot + 1) & MI_SLOT_MASK;
+        probes = probes + 1;
+    }
+}
+
+fn mi_ht_get(ar: u64, key_p: u64, key_l: u64) -> u64 {
+    if key_l == 0 { return MK_NEG1; }
+    let ht = ar + MK_IDX_OFF + MI_HT_OFF;
+    let h = mk_fnv1a_64_ci(key_p, key_l);
+    let mut slot = h & MI_SLOT_MASK;
+    let mut probes: u64 = 0;
+    while probes < MI_SLOT_CNT {
+        let sp = ht + slot * 32;
+        let cur_l = sx_mem_load_u64(sp + 8);
+        if cur_l == 0 { return MK_NEG1; }
+        if mk_eq_ci_mem(sx_mem_load_u64(sp), cur_l, key_p, key_l) == 1 {
+            return sx_mem_load_u64(sp + 16);
+        }
+        slot = (slot + 1) & MI_SLOT_MASK;
+        probes = probes + 1;
+    }
+    MK_NEG1
+}
+
+// Load data/simple-icons.tsv (or /app/data/simple-icons.tsv) and build hash index.
+fn mi_load_simple_icons(ar: u64) {
+    let len_p = ar + ST_SCRATCH + 3700;
+    let mut base = mk_load_asset(ar, "data/simple-icons.tsv".as_bytes(), len_p);
+    let mut dlen = sx_mem_load_u64(len_p);
+    if base == 0 || dlen == 0 {
+        base = mk_load_asset(ar, "/app/data/simple-icons.tsv".as_bytes(), len_p);
+        dlen = sx_mem_load_u64(len_p);
+    }
+    if base == 0 || dlen == 0 {
+        let _ = sx_mem_store_u64(ar + ST_SI_CNT, 0);
+        return;
+    }
+    let ents = ar + MK_IDX_OFF;
+    let mut cnt: u64 = 0;
+    let mut pos: u64 = 0;
+    while pos < dlen {
+        let nl = mk_find_byte(base + pos, dlen - pos, 10);
+        let llen = if nl == MK_NEG1 { dlen - pos } else { nl };
+        let lptr = base + pos;
+        let elen = if llen > 0 && mk_ld_u8(lptr + llen - 1) == 13 { llen - 1 } else { llen };
+        if elen > 0 {
+            if mk_starts_s(lptr, elen, "# simple-icons ".as_bytes()) == 1 {
+                let vp = lptr + 15;
+                let vl_raw = elen - 15;
+                let sp = mk_find_byte(vp, vl_raw, 32);
+                let vl = if sp == MK_NEG1 { vl_raw } else { sp };
+                let _ = sx_mem_store_u64(ar + ST_SI_VER_P, vp);
+                let _ = sx_mem_store_u64(ar + ST_SI_VER_L, vl);
+            } else if mk_ld_u8(lptr) != 35 && cnt < MI_MAX_ICONS {
+                // Parse 5 tab-separated columns: slug, hex, title, alt-keys, path
+                let t1 = mk_find_byte(lptr, elen, 9);
+                if t1 != MK_NEG1 {
+                    let s2 = t1 + 1;
+                    let t2r = mk_find_byte(lptr + s2, elen - s2, 9);
+                    if t2r != MK_NEG1 {
+                        let s3 = s2 + t2r + 1;
+                        let t3r = mk_find_byte(lptr + s3, elen - s3, 9);
+                        if t3r != MK_NEG1 {
+                            let s4 = s3 + t3r + 1;
+                            let t4r = mk_find_byte(lptr + s4, elen - s4, 9);
+                            if t4r != MK_NEG1 {
+                                let s5 = s4 + t4r + 1;
+                                let ep = ents + cnt * MI_ENTRY_SZ;
+                                let _ = sx_mem_store_u64(ep, lptr);
+                                let _ = sx_mem_store_u64(ep + 8, t1);
+                                let _ = sx_mem_store_u64(ep + 16, lptr + s2);
+                                let _ = sx_mem_store_u64(ep + 24, t2r);
+                                let _ = sx_mem_store_u64(ep + 32, lptr + s3);
+                                let _ = sx_mem_store_u64(ep + 40, t3r);
+                                let _ = sx_mem_store_u64(ep + 48, lptr + s5);
+                                let _ = sx_mem_store_u64(ep + 56, elen - s5);
+                                mi_ht_put(ar, lptr, t1, cnt);
+                                // Index comma-separated alt-keys lazily (or save for pass 2).
+                                let mut ap = s4;
+                                let ae = s4 + t4r;
+                                while ap < ae {
+                                    let cm = mk_find_byte(lptr + ap, ae - ap, 44);
+                                    let al = if cm == MK_NEG1 { ae - ap } else { cm };
+                                    if al > 0 { mi_ht_put(ar, lptr + ap, al, cnt); }
+                                    if cm == MK_NEG1 { ap = ae; } else { ap = ap + cm + 1; }
+                                }
+                                cnt = cnt + 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if nl == MK_NEG1 { pos = dlen; } else { pos = pos + nl + 1; }
+    }
+    let _ = sx_mem_store_u64(ar + ST_SI_CNT, cnt);
+}
+
+// Normalize Simple Icons titleToSlug into dst.
+fn mi_title_to_slug(src: u64, slen: u64, dst: u64, cap: u64) -> u64 {
+    let mut i: u64 = 0;
+    let mut o: u64 = 0;
+    while i < slen && o + 4 <= cap {
+        let b = mk_ascii_lo(mk_ld_u8(src + i));
+        if b == 43 { o = o + mk_copy_slice(dst + o, "plus".as_bytes()); }
+        else if b == 46 { o = o + mk_copy_slice(dst + o, "dot".as_bytes()); }
+        else if b == 38 { o = o + mk_copy_slice(dst + o, "and".as_bytes()); }
+        else if mc_is_alnum(b) == 1 { mk_st_u8(dst + o, b); o = o + 1; }
+        i = i + 1;
+    }
+    o
+}
+
+// Shields logoAliases + titleToSlug lookup. Returns entry pointer or 0.
+fn mi_lookup_brand(ar: u64, raw_p: u64, raw_l: u64) -> u64 {
+    if raw_l == 0 || raw_l > 128 { return 0; }
+    let idx0 = mi_ht_get(ar, raw_p, raw_l);
+    if idx0 != MK_NEG1 { return ar + MK_IDX_OFF + idx0 * MI_ENTRY_SZ; }
+    let slug_b = ar + ST_SCRATCH + 3800;
+    let sl = mi_title_to_slug(raw_p, raw_l, slug_b, 128);
+    let idx1 = mi_ht_get(ar, slug_b, sl);
+    if idx1 != MK_NEG1 { return ar + MK_IDX_OFF + idx1 * MI_ENTRY_SZ; }
+    // Common Shields aliases
+    let mut ap: u64 = 0;
+    if mk_eq_ci_s(raw_p, raw_l, "azuredevops".as_bytes()) == 1 || mk_eq_ci_s(raw_p, raw_l, "tfs".as_bytes()) == 1 {
+        ap = mi_ht_get(ar, slug_b, mk_copy_slice(slug_b, "azure-devops".as_bytes()));
+    } else if mk_eq_ci_s(raw_p, raw_l, "eclipse".as_bytes()) == 1 {
+        ap = mi_ht_get(ar, slug_b, mk_copy_slice(slug_b, "eclipse-ide".as_bytes()));
+    } else if mk_eq_ci_s(raw_p, raw_l, "gitter-white".as_bytes()) == 1 {
+        ap = mi_ht_get(ar, slug_b, mk_copy_slice(slug_b, "gitter".as_bytes()));
+    } else if mk_eq_ci_s(raw_p, raw_l, "scrutinizer".as_bytes()) == 1 {
+        ap = mi_ht_get(ar, slug_b, mk_copy_slice(slug_b, "scrutinizer-ci".as_bytes()));
+    } else if mk_eq_ci_s(raw_p, raw_l, "stackoverflow".as_bytes()) == 1 {
+        ap = mi_ht_get(ar, slug_b, mk_copy_slice(slug_b, "stackoverflow".as_bytes()));
+    } else if mk_eq_ci_s(raw_p, raw_l, "travis".as_bytes()) == 1 {
+        ap = mi_ht_get(ar, slug_b, mk_copy_slice(slug_b, "travisci".as_bytes()));
+    } else { ap = MK_NEG1; }
+    if ap != MK_NEG1 { return ar + MK_IDX_OFF + ap * MI_ENTRY_SZ; }
+    0
+}
+
+// Skill-icons table at ar + MK_SKILL_OFF: 512 entries * 64 B:
+//   +0 kind (1=icon, 2=short/mark alias), +8 name_p, +16 name_l, +24 target_p, +32 target_l, +40 hex_p, +48 hex_l
+const MI_SKILL_MAX: u64 = 512;
+
+fn mi_load_skill_icons(ar: u64) {
+    let len_p = ar + ST_SCRATCH + 3716;
+    let mut base = mk_load_asset(ar, "data/skill-icons.tsv".as_bytes(), len_p);
+    let mut dlen = sx_mem_load_u64(len_p);
+    if base == 0 || dlen == 0 {
+        base = mk_load_asset(ar, "/app/data/skill-icons.tsv".as_bytes(), len_p);
+        dlen = sx_mem_load_u64(len_p);
+    }
+    if base == 0 || dlen == 0 {
+        let _ = sx_mem_store_u64(ar + ST_SKILL_CNT, 0);
+        return;
+    }
+    let tbl = ar + MK_SKILL_OFF;
+    let mut cnt: u64 = 0;
+    let mut pos: u64 = 0;
+    while pos < dlen && cnt < MI_SKILL_MAX {
+        let nl = mk_find_byte(base + pos, dlen - pos, 10);
+        let llen = if nl == MK_NEG1 { dlen - pos } else { nl };
+        let lptr = base + pos;
+        let elen = if llen > 0 && mk_ld_u8(lptr + llen - 1) == 13 { llen - 1 } else { llen };
+        if elen > 0 && mk_ld_u8(lptr) != 35 {
+            let t1 = mk_find_byte(lptr, elen, 9);
+            if t1 != MK_NEG1 {
+                let s2 = t1 + 1;
+                let t2r = mk_find_byte(lptr + s2, elen - s2, 9);
+                if t2r != MK_NEG1 {
+                    let s3 = s2 + t2r + 1;
+                    let t3r = mk_find_byte(lptr + s3, elen - s3, 9);
+                    let kind = if mk_eq_s(lptr, t1, "icon".as_bytes()) == 1 { 1 } else { 2 };
+                    let tgt_l = if t3r == MK_NEG1 { elen - s3 } else { t3r };
+                    let hex_p = if t3r == MK_NEG1 { 0 } else { lptr + s3 + t3r + 1 };
+                    let hex_l = if t3r == MK_NEG1 { 0 } else { elen - (s3 + t3r + 1) };
+                    let ep = tbl + cnt * 64;
+                    let _ = sx_mem_store_u64(ep, kind);
+                    let _ = sx_mem_store_u64(ep + 8, lptr + s2);
+                    let _ = sx_mem_store_u64(ep + 16, t2r);
+                    let _ = sx_mem_store_u64(ep + 24, lptr + s3);
+                    let _ = sx_mem_store_u64(ep + 32, tgt_l);
+                    let _ = sx_mem_store_u64(ep + 40, hex_p);
+                    let _ = sx_mem_store_u64(ep + 48, hex_l);
+                    cnt = cnt + 1;
+                }
+            }
+        }
+        if nl == MK_NEG1 { pos = dlen; } else { pos = pos + nl + 1; }
+    }
+    let _ = sx_mem_store_u64(ar + ST_SKILL_CNT, cnt);
+}
+
+// Lookup skill icon by id/short name; resolves 1 hop of alias. Writes target_p/l & hex_p/l into `out` (32 B).
+fn mi_lookup_skill(ar: u64, id_p: u64, id_l: u64, out: u64) -> u64 {
+    let tbl = ar + MK_SKILL_OFF;
+    let cnt = sx_mem_load_u64(ar + ST_SKILL_CNT);
+    let mut cur_p = id_p;
+    let mut cur_l = id_l;
+    let mut hop: u64 = 0;
+    while hop < 3 {
+        let mut i: u64 = 0;
+        let mut found_alias: u64 = 0;
+        while i < cnt && found_alias == 0 {
+            let ep = tbl + i * 64;
+            if mk_eq_ci_mem(sx_mem_load_u64(ep + 8), sx_mem_load_u64(ep + 16), cur_p, cur_l) == 1 {
+                if sx_mem_load_u64(ep) == 1 {
+                    let _ = sx_mem_store_u64(out, sx_mem_load_u64(ep + 24));
+                    let _ = sx_mem_store_u64(out + 8, sx_mem_load_u64(ep + 32));
+                    let _ = sx_mem_store_u64(out + 16, sx_mem_load_u64(ep + 40));
+                    let _ = sx_mem_store_u64(out + 24, sx_mem_load_u64(ep + 48));
+                    return 1;
+                }
+                cur_p = sx_mem_load_u64(ep + 24);
+                cur_l = sx_mem_load_u64(ep + 32);
+                found_alias = 1;
+            }
+            i = i + 1;
+        }
+        if found_alias == 0 {
+            let _ = sx_mem_store_u64(out, cur_p);
+            let _ = sx_mem_store_u64(out + 8, cur_l);
+            let _ = sx_mem_store_u64(out + 16, 0);
+            let _ = sx_mem_store_u64(out + 24, 0);
+            return 0;
+        }
+        hop = hop + 1;
+    }
+    0
+}

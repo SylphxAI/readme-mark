@@ -1,0 +1,492 @@
+// readme-mark/silex/mark_sys.sx — Memory, file, env, TCP, signal & clock helpers
+// built directly on std::sys::linux_syscall (zero copy-pasted syscall ABI or stubs).
+
+const MK_NEG1: u64 = 18446744073709551615;
+const MK_AT_FDCWD: u64 = 18446744073709551516;
+const MK_O_RDONLY: u64 = 0;
+const MK_O_CLOEXEC: u64 = 524288;
+const MK_AF_INET: u64 = 2;
+const MK_SOCK_STREAM: u64 = 1;
+const MK_SOCK_NONBLOCK: u64 = 2048;
+const MK_SOCK_CLOEXEC: u64 = 524288;
+const MK_SOL_SOCKET: u64 = 1;
+const MK_SO_REUSEADDR: u64 = 2;
+const MK_IPPROTO_TCP: u64 = 6;
+const MK_TCP_NODELAY: u64 = 1;
+const MK_SFD_NONBLOCK: u64 = 2048;
+const MK_SFD_CLOEXEC: u64 = 524288;
+const MK_SIG_BLOCK: u64 = 0;
+const MK_SIGTERM: u64 = 15;
+const MK_SIGINT: u64 = 2;
+const MK_SIGPIPE: u64 = 13;
+const MK_NR_POLL: u64 = 7;
+const MK_NR_FSTAT: u64 = 5;
+const MK_NR_LSEEK: u64 = 8;
+const MK_NR_NANOSLEEP: u64 = 35;
+const MK_NR_SETSID: u64 = 112;
+const MK_NR_GETPID: u64 = 39;
+const MK_NR_KILL: u64 = 62;
+const MK_POLLIN: u64 = 1;
+const MK_SEEK_END: u64 = 2;
+const MK_SEEK_SET: u64 = 0;
+
+// Runtime arena layout (one 32 MiB anonymous mmap):
+//   0x000000 .. 0x00FFFF : global state & scratch
+//   0x010000 .. 0x01FFFF : env snapshot (64 KiB)
+//   0x020000 .. 0x02FFFF : cmdline snapshot (64 KiB)
+//   0x030000 .. 0x03FFFF : parsed width tables & small scratch (64 KiB)
+//   0x040000 .. 0x07FFFF : request buffer & parsed query table (256 KiB)
+//   0x080000 .. 0x0FFFFF : response header/body buffers (512 KiB)
+//   0x100000 .. 0x1FFFFF : temp work buffer for SVG/escape/icon lookup (1 MiB)
+//   0x200000 .. 0x9FFFFF : loaded assets (data/simple-icons.tsv + static/ + templates/) (8 MiB)
+//   0xA00000 .. 0xBFFFFF : Simple Icons hash table & entry index (2 MiB)
+//   0xC00000 .. 0xDFFFFF : live card cache & rate-limit buckets (2 MiB)
+//   0xE00000 .. 0xFFFFFF : skill-icons table & misc bump (2 MiB)
+const MK_ARENA_SZ: u64 = 33554432;
+const MK_ST_BASE: u64 = 0;
+const MK_ENV_OFF: u64 = 65536;
+const MK_ENV_CAP: u64 = 65536;
+const MK_CMD_OFF: u64 = 131072;
+const MK_CMD_CAP: u64 = 65536;
+const MK_WID_OFF: u64 = 196608;
+const MK_REQ_OFF: u64 = 262144;
+const MK_REQ_CAP: u64 = 131072;
+const MK_QRY_OFF: u64 = 393216;
+const MK_HDR_OFF: u64 = 524288;
+const MK_HDR_CAP: u64 = 65536;
+const MK_BODY_OFF: u64 = 589824;
+const MK_BODY_CAP: u64 = 458752;
+const MK_TMP_OFF: u64 = 1048576;
+const MK_TMP_CAP: u64 = 1048576;
+const MK_ASSET_OFF: u64 = 2097152;
+const MK_ASSET_CAP: u64 = 8388608;
+const MK_IDX_OFF: u64 = 10485760;
+const MK_CACHE_OFF: u64 = 12582912;
+const MK_SKILL_OFF: u64 = 14680064;
+const MK_BUMP_OFF: u64 = 16777216;
+
+// State slots inside MK_ST_BASE (u64 offsets):
+const ST_ENV_LEN: u64 = 0;
+const ST_CMD_LEN: u64 = 8;
+const ST_ASSET_POS: u64 = 16;
+const ST_BUMP_POS: u64 = 24;
+const ST_PORT: u64 = 32;
+const ST_CREDIT: u64 = 40;
+const ST_RL_LIMIT: u64 = 48;
+const ST_BASE_P: u64 = 56;
+const ST_BASE_L: u64 = 64;
+const ST_REV_P: u64 = 72;
+const ST_REV_L: u64 = 80;
+const ST_SI_CNT: u64 = 88;
+const ST_SI_VER_P: u64 = 96;
+const ST_SI_VER_L: u64 = 104;
+const ST_SKILL_CNT: u64 = 112;
+const ST_SIG_FD: u64 = 120;
+const ST_LISTEN_FD: u64 = 128;
+const ST_DRAIN: u64 = 136;
+const ST_RL_START_SEC: u64 = 144;
+const ST_GH_TOK_P: u64 = 152;
+const ST_GH_TOK_L: u64 = 160;
+const ST_ASSET_TBL: u64 = 4096; // 32 entries * 32 B: (key_id, ptr, len, etag_u64)
+const ST_ASSET_CNT: u64 = 168;
+const ST_SCRATCH: u64 = 8192;
+
+// Aligned 4-byte byte access (never crosses a page boundary).
+fn mk_ld_u8(addr: u64) -> u64 {
+    (sx_mem_load_u32(addr & (0 - 4)) >> ((addr & 3) * 8)) & 255
+}
+
+fn mk_st_u8(addr: u64, val: u64) {
+    let al = addr & (0 - 4);
+    let sh = (addr & 3) * 8;
+    let cur = sx_mem_load_u32(al);
+    let mask = 255 << sh;
+    let _ = sx_mem_store_u32(al, (cur & (4294967295 ^ mask)) | ((val & 255) << sh));
+}
+
+fn mk_ld_u16_le(addr: u64) -> u64 {
+    mk_ld_u8(addr) | (mk_ld_u8(addr + 1) << 8)
+}
+
+fn mk_st_u16_le(addr: u64, v: u64) {
+    mk_st_u8(addr, v & 255);
+    mk_st_u8(addr + 1, (v >> 8) & 255);
+}
+
+fn mk_copy(dst: u64, src: u64, n: u64) {
+    let mut i: u64 = 0;
+    while i < n {
+        mk_st_u8(dst + i, mk_ld_u8(src + i));
+        i = i + 1;
+    }
+}
+
+fn mk_copy_slice(dst: u64, s: &[u8]) -> u64 {
+    let n = s.len();
+    let mut i: u64 = 0;
+    while i < n {
+        mk_st_u8(dst + i, s[i] as u64);
+        i = i + 1;
+    }
+    n
+}
+
+fn mk_zero(dst: u64, n: u64) {
+    let mut i: u64 = 0;
+    while i + 8 <= n {
+        let _ = sx_mem_store_u64(dst + i, 0);
+        i = i + 8;
+    }
+    while i < n {
+        mk_st_u8(dst + i, 0);
+        i = i + 1;
+    }
+}
+
+fn mk_ascii_lo(b: u64) -> u64 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+fn mk_ascii_hi(b: u64) -> u64 {
+    if b >= 97 && b <= 122 { b - 32 } else { b }
+}
+
+fn mk_eq_mem(a: u64, al: u64, b: u64, bl: u64) -> u64 {
+    if al != bl { return 0; }
+    let mut i: u64 = 0;
+    while i < al {
+        if mk_ld_u8(a + i) != mk_ld_u8(b + i) { return 0; }
+        i = i + 1;
+    }
+    1
+}
+
+fn mk_eq_ci_mem(a: u64, al: u64, b: u64, bl: u64) -> u64 {
+    if al != bl { return 0; }
+    let mut i: u64 = 0;
+    while i < al {
+        if mk_ascii_lo(mk_ld_u8(a + i)) != mk_ascii_lo(mk_ld_u8(b + i)) { return 0; }
+        i = i + 1;
+    }
+    1
+}
+
+fn mk_eq_s(a: u64, al: u64, s: &[u8]) -> u64 {
+    let sl = s.len();
+    if al != sl { return 0; }
+    let mut i: u64 = 0;
+    while i < al {
+        if mk_ld_u8(a + i) != (s[i] as u64) { return 0; }
+        i = i + 1;
+    }
+    1
+}
+
+fn mk_eq_ci_s(a: u64, al: u64, s: &[u8]) -> u64 {
+    let sl = s.len();
+    if al != sl { return 0; }
+    let mut i: u64 = 0;
+    while i < al {
+        if mk_ascii_lo(mk_ld_u8(a + i)) != mk_ascii_lo(s[i] as u64) { return 0; }
+        i = i + 1;
+    }
+    1
+}
+
+fn mk_starts_s(a: u64, al: u64, s: &[u8]) -> u64 {
+    let sl = s.len();
+    if al < sl { return 0; }
+    let mut i: u64 = 0;
+    while i < sl {
+        if mk_ld_u8(a + i) != (s[i] as u64) { return 0; }
+        i = i + 1;
+    }
+    1
+}
+
+fn mk_starts_ci_s(a: u64, al: u64, s: &[u8]) -> u64 {
+    let sl = s.len();
+    if al < sl { return 0; }
+    let mut i: u64 = 0;
+    while i < sl {
+        if mk_ascii_lo(mk_ld_u8(a + i)) != mk_ascii_lo(s[i] as u64) { return 0; }
+        i = i + 1;
+    }
+    1
+}
+
+fn mk_ends_s(a: u64, al: u64, s: &[u8]) -> u64 {
+    let sl = s.len();
+    if al < sl { return 0; }
+    let off = al - sl;
+    let mut i: u64 = 0;
+    while i < sl {
+        if mk_ld_u8(a + off + i) != (s[i] as u64) { return 0; }
+        i = i + 1;
+    }
+    1
+}
+
+fn mk_find_byte(p: u64, n: u64, ch: u64) -> u64 {
+    let mut i: u64 = 0;
+    while i < n {
+        if mk_ld_u8(p + i) == ch { return i; }
+        i = i + 1;
+    }
+    MK_NEG1
+}
+
+fn mk_find_s(p: u64, n: u64, needle: &[u8]) -> u64 {
+    let nl = needle.len();
+    if nl == 0 { return 0; }
+    if nl > n { return MK_NEG1; }
+    let limit = n - nl + 1;
+    let mut i: u64 = 0;
+    while i < limit {
+        let mut ok: u64 = 1;
+        let mut j: u64 = 0;
+        while j < nl && ok == 1 {
+            if mk_ld_u8(p + i + j) != (needle[j] as u64) { ok = 0; }
+            j = j + 1;
+        }
+        if ok == 1 { return i; }
+        i = i + 1;
+    }
+    MK_NEG1
+}
+
+fn mk_arena_init() -> u64 {
+    let p = sys_mmap(0, MK_ARENA_SZ, 3, 34, MK_NEG1, 0);
+    if sys_is_err(p) { return 0; }
+    let _ = sx_mem_store_u64(p + ST_ASSET_POS, p + MK_ASSET_OFF);
+    let _ = sx_mem_store_u64(p + ST_BUMP_POS, p + MK_BUMP_OFF);
+    p
+}
+
+fn mk_bump_alloc(ar: u64, n: u64) -> u64 {
+    let pos = sx_mem_load_u64(ar + ST_BUMP_POS);
+    let al = (pos + 7) & (0 - 8);
+    if al + n > ar + MK_ARENA_SZ { return 0; }
+    let _ = sx_mem_store_u64(ar + ST_BUMP_POS, al + n);
+    al
+}
+
+fn mk_asset_alloc(ar: u64, n: u64) -> u64 {
+    let pos = sx_mem_load_u64(ar + ST_ASSET_POS);
+    let al = (pos + 7) & (0 - 8);
+    if al + n > ar + MK_ASSET_OFF + MK_ASSET_CAP { return 0; }
+    let _ = sx_mem_store_u64(ar + ST_ASSET_POS, al + n);
+    al
+}
+
+fn mk_write_all(fd: u64, p: u64, n: u64) -> u64 {
+    let mut off: u64 = 0;
+    while off < n {
+        let rc = sys_write(fd, p + off, n - off);
+        if sys_is_err(rc) {
+            let e = sys_errno(rc);
+            if e != SYS_EINTR { return 0; }
+        } else if rc == 0 {
+            return 0;
+        } else {
+            off = off + rc;
+        }
+    }
+    1
+}
+
+fn mk_write_s(fd: u64, ar: u64, s: &[u8]) {
+    let buf = ar + ST_SCRATCH;
+    let n = mk_copy_slice(buf, s);
+    let _ = mk_write_all(fd, buf, n);
+}
+
+fn mk_open_ro(ar: u64, path: &[u8]) -> u64 {
+    let pb = ar + ST_SCRATCH + 1024;
+    let n = mk_copy_slice(pb, path);
+    mk_st_u8(pb + n, 0);
+    sx_syscall6(SYS_NR_OPENAT, MK_AT_FDCWD, pb, MK_O_RDONLY | MK_O_CLOEXEC, 0, 0, 0)
+}
+
+fn mk_read_file_cap(ar: u64, path: &[u8], dst: u64, cap: u64) -> u64 {
+    let fd = mk_open_ro(ar, path);
+    if sys_is_err(fd) { return MK_NEG1; }
+    let mut tot: u64 = 0;
+    let mut done: u64 = 0;
+    while done == 0 && tot < cap {
+        let rc = sys_read(fd, dst + tot, cap - tot);
+        if sys_is_err(rc) {
+            let e = sys_errno(rc);
+            if e != SYS_EINTR { tot = MK_NEG1; done = 1; }
+        } else if rc == 0 {
+            done = 1;
+        } else {
+            tot = tot + rc;
+        }
+    }
+    let _ = sys_close(fd);
+    tot
+}
+
+fn mk_load_asset(ar: u64, path: &[u8], out_len: u64) -> u64 {
+    let pos = (sx_mem_load_u64(ar + ST_ASSET_POS) + 7) & (0 - 8);
+    let cap = (ar + MK_ASSET_OFF + MK_ASSET_CAP) - pos;
+    let n = mk_read_file_cap(ar, path, pos, cap);
+    if n == MK_NEG1 {
+        let _ = sx_mem_store_u64(out_len, 0);
+        return 0;
+    }
+    let _ = sx_mem_store_u64(ar + ST_ASSET_POS, pos + n + 8);
+    let _ = sx_mem_store_u64(out_len, n);
+    pos
+}
+
+fn mk_load_proc_files(ar: u64) {
+    let en = mk_read_file_cap(ar, "/proc/self/environ".as_bytes(), ar + MK_ENV_OFF, MK_ENV_CAP - 1);
+    if en != MK_NEG1 {
+        let _ = sx_mem_store_u64(ar + ST_ENV_LEN, en);
+    }
+    let cn = mk_read_file_cap(ar, "/proc/self/cmdline".as_bytes(), ar + MK_CMD_OFF, MK_CMD_CAP - 1);
+    if cn != MK_NEG1 {
+        let _ = sx_mem_store_u64(ar + ST_CMD_LEN, cn);
+    }
+}
+
+// Find env var `key` in /proc/self/environ; writes length into `out_len`, returns ptr or 0.
+fn mk_getenv(ar: u64, key: &[u8], out_len: u64) -> u64 {
+    let base = ar + MK_ENV_OFF;
+    let tot = sx_mem_load_u64(ar + ST_ENV_LEN);
+    let kl = key.len();
+    let mut pos: u64 = 0;
+    while pos < tot {
+        let nul = mk_find_byte(base + pos, tot - pos, 0);
+        let elen = if nul == MK_NEG1 { tot - pos } else { nul };
+        if elen > kl && mk_ld_u8(base + pos + kl) == 61 && mk_starts_s(base + pos, elen, key) == 1 {
+            let _ = sx_mem_store_u64(out_len, elen - kl - 1);
+            return base + pos + kl + 1;
+        }
+        if nul == MK_NEG1 { pos = tot; } else { pos = pos + nul + 1; }
+    }
+    let _ = sx_mem_store_u64(out_len, 0);
+    0
+}
+
+// Scan argv[1..] from /proc/self/cmdline; returns 1 if exact match found.
+fn mk_has_arg(ar: u64, want: &[u8]) -> u64 {
+    let base = ar + MK_CMD_OFF;
+    let tot = sx_mem_load_u64(ar + ST_CMD_LEN);
+    let mut pos: u64 = 0;
+    let mut idx: u64 = 0;
+    while pos < tot {
+        let nul = mk_find_byte(base + pos, tot - pos, 0);
+        let alen = if nul == MK_NEG1 { tot - pos } else { nul };
+        if idx >= 1 && mk_eq_s(base + pos, alen, want) == 1 { return 1; }
+        idx = idx + 1;
+        if nul == MK_NEG1 { pos = tot; } else { pos = pos + nul + 1; }
+    }
+    0
+}
+
+fn mk_mono_sec(ar: u64) -> u64 {
+    let ts = ar + ST_SCRATCH + 2048;
+    let _ = sys_clock_gettime(1, ts);
+    sx_mem_load_u64(ts)
+}
+
+fn mk_tcp_setsockopt_int(ar: u64, fd: u64, level: u64, opt: u64, val: u64) {
+    let optb = ar + ST_SCRATCH + 2080;
+    let _ = sx_mem_store_u32(optb, val);
+    let _ = sx_syscall6(SYS_NR_SETSOCKOPT, fd, level, opt, optb, 4, 0);
+}
+
+fn mk_pack_sockaddr(addr: u64, ip_be: u64, port: u64) {
+    let _ = sx_mem_store_u64(addr, 0);
+    let _ = sx_mem_store_u64(addr + 8, 0);
+    mk_st_u16_le(addr, MK_AF_INET);
+    mk_st_u8(addr + 2, (port >> 8) & 255);
+    mk_st_u8(addr + 3, port & 255);
+    mk_st_u8(addr + 4, (ip_be >> 24) & 255);
+    mk_st_u8(addr + 5, (ip_be >> 16) & 255);
+    mk_st_u8(addr + 6, (ip_be >> 8) & 255);
+    mk_st_u8(addr + 7, ip_be & 255);
+}
+
+fn mk_tcp_listen(ar: u64, ip_be: u64, port: u64) -> u64 {
+    let fd = sys_socket(MK_AF_INET, MK_SOCK_STREAM | MK_SOCK_CLOEXEC, 0);
+    if sys_is_err(fd) { return MK_NEG1; }
+    mk_tcp_setsockopt_int(ar, fd, MK_SOL_SOCKET, MK_SO_REUSEADDR, 1);
+    let sa = ar + ST_SCRATCH + 2112;
+    mk_pack_sockaddr(sa, ip_be, port);
+    if sys_is_err(sys_bind(fd, sa, 16)) { let _ = sys_close(fd); return MK_NEG1; }
+    if sys_is_err(sys_listen(fd, 256)) { let _ = sys_close(fd); return MK_NEG1; }
+    fd
+}
+
+fn mk_tcp_connect_loopback(ar: u64, port: u64) -> u64 {
+    let fd = sys_socket(MK_AF_INET, MK_SOCK_STREAM | MK_SOCK_CLOEXEC, 0);
+    if sys_is_err(fd) { return MK_NEG1; }
+    let sa = ar + ST_SCRATCH + 2144;
+    mk_pack_sockaddr(sa, 2130706433, port); // 127.0.0.1
+    if sys_is_err(sx_syscall6(SYS_NR_CONNECT, fd, sa, 16, 0, 0, 0)) {
+        let _ = sys_close(fd);
+        return MK_NEG1;
+    }
+    fd
+}
+
+fn mk_setup_signals(ar: u64) -> u64 {
+    let mask = ar + ST_SCRATCH + 2176;
+    let _ = sx_mem_store_u64(mask, 0);
+    let _ = sx_mem_store_u64(mask + 8, 0);
+    let bit_term = 1 << (MK_SIGTERM - 1);
+    let bit_int = 1 << (MK_SIGINT - 1);
+    let bit_pipe = 1 << (MK_SIGPIPE - 1);
+    let _ = sx_mem_store_u64(mask, bit_term | bit_int | bit_pipe);
+    let _ = sys_rt_sigprocmask(MK_SIG_BLOCK, mask, 0, 8);
+    let _ = sx_mem_store_u64(mask, bit_term | bit_int);
+    let sfd = sys_signalfd4(MK_NEG1, mask, 8, MK_SFD_NONBLOCK | MK_SFD_CLOEXEC);
+    if sys_is_err(sfd) { return MK_NEG1; }
+    sfd
+}
+
+// Poll listen_fd and sig_fd for `timeout_ms`. Returns: 1=accept ready, 2=signal, 0=timeout/intr.
+fn mk_poll_listen(ar: u64, listen_fd: u64, sig_fd: u64, timeout_ms: u64) -> u64 {
+    let pfds = ar + ST_SCRATCH + 2208;
+    let _ = sx_mem_store_u32(pfds, listen_fd);
+    mk_st_u16_le(pfds + 4, MK_POLLIN);
+    mk_st_u16_le(pfds + 6, 0);
+    let nfds = if sig_fd != MK_NEG1 {
+        let _ = sx_mem_store_u32(pfds + 8, sig_fd);
+        mk_st_u16_le(pfds + 12, MK_POLLIN);
+        mk_st_u16_le(pfds + 14, 0);
+        2
+    } else { 1 };
+    let rc = sx_syscall6(MK_NR_POLL, pfds, nfds, timeout_ms, 0, 0, 0);
+    if sys_is_err(rc) || rc == 0 { return 0; }
+    if sig_fd != MK_NEG1 && (mk_ld_u16_le(pfds + 14) & MK_POLLIN) != 0 { return 2; }
+    if (mk_ld_u16_le(pfds + 6) & MK_POLLIN) != 0 { return 1; }
+    0
+}
+
+fn mk_poll_fd(ar: u64, fd: u64, timeout_ms: u64) -> u64 {
+    let pfds = ar + ST_SCRATCH + 2240;
+    let _ = sx_mem_store_u32(pfds, fd);
+    mk_st_u16_le(pfds + 4, MK_POLLIN);
+    mk_st_u16_le(pfds + 6, 0);
+    let rc = sx_syscall6(MK_NR_POLL, pfds, 1, timeout_ms, 0, 0, 0);
+    if sys_is_err(rc) || rc == 0 { return 0; }
+    if (mk_ld_u16_le(pfds + 6) & (MK_POLLIN | 16 | 8)) != 0 { return 1; }
+    0
+}
+
+fn mk_accept(ar: u64, listen_fd: u64, out_ip: u64) -> u64 {
+    let sa = ar + ST_SCRATCH + 2272;
+    let slen = ar + ST_SCRATCH + 2304;
+    let _ = sx_mem_store_u32(slen, 16);
+    let cfd = sx_syscall6(SYS_NR_ACCEPT4, listen_fd, sa, slen, MK_SOCK_CLOEXEC, 0, 0);
+    if sys_is_err(cfd) { return MK_NEG1; }
+    let ip = (mk_ld_u8(sa + 4) << 24) | (mk_ld_u8(sa + 5) << 16) | (mk_ld_u8(sa + 6) << 8) | mk_ld_u8(sa + 7);
+    let _ = sx_mem_store_u64(out_ip, ip);
+    mk_tcp_setsockopt_int(ar, cfd, MK_IPPROTO_TCP, MK_TCP_NODELAY, 1);
+    cfd
+}

@@ -1,0 +1,159 @@
+// readme-mark/silex/mark_main.sx — Entry point for mark-sx (zero Rust, zero C, zero libc, zero asm).
+// Supports --help/-h/-V/--version, healthcheck, env config, graceful SIGTERM/SIGINT drain, HTTP/1.1 keep-alive.
+
+fn mm_load_config(ar: u64) {
+    let vp = ar + ST_SCRATCH + 10400; let vl = ar + ST_SCRATCH + 10408;
+    let nb = ar + ST_SCRATCH + 10416;
+    let mut port: u64 = 8787;
+    if mk_getenv(ar, "PORT".as_bytes(), vl) != 0 {
+        let pp = mk_getenv(ar, "PORT".as_bytes(), vl);
+        if mc_parse_u64(pp, sx_mem_load_u64(vl), nb) == 1 {
+            let p = sx_mem_load_u64(nb);
+            if p > 0 && p <= 65535 { port = p; }
+        }
+    }
+    let _ = sx_mem_store_u64(ar + ST_PORT, port);
+    let mut credit: u64 = 0;
+    let cp = mk_getenv(ar, "DEFAULT_CREDIT".as_bytes(), vl);
+    if cp != 0 { credit = mc_parse_bool(cp, sx_mem_load_u64(vl), 1, 0); }
+    let _ = sx_mem_store_u64(ar + ST_CREDIT, credit);
+    let mut rl: u64 = 300;
+    let rp = mk_getenv(ar, "LIVE_CLIENT_FETCHES_PER_MIN".as_bytes(), vl);
+    if rp != 0 && mc_parse_u64(rp, sx_mem_load_u64(vl), nb) == 1 { rl = sx_mem_load_u64(nb); }
+    let _ = sx_mem_store_u64(ar + ST_RL_LIMIT, rl);
+    let bp = mk_getenv(ar, "PUBLIC_BASE_URL".as_bytes(), vl);
+    if bp != 0 && sx_mem_load_u64(vl) > 0 {
+        let _ = sx_mem_store_u64(ar + ST_BASE_P, bp);
+        let _ = sx_mem_store_u64(ar + ST_BASE_L, sx_mem_load_u64(vl));
+    } else {
+        let db = ar + ST_SCRATCH + 10432;
+        let dw = ar + ST_SCRATCH + 10560;
+        wb_init(dw, db, 128);
+        wb_s(dw, "http://0.0.0.0:".as_bytes()); wb_u64(dw, port);
+        let _ = sx_mem_store_u64(ar + ST_BASE_P, db);
+        let _ = sx_mem_store_u64(ar + ST_BASE_L, wb_len(dw));
+    }
+    let mut rev_p = mk_getenv(ar, "SYLPHX_GIT_COMMIT_SHA".as_bytes(), vl);
+    let mut rev_l = sx_mem_load_u64(vl);
+    if rev_p == 0 || rev_l == 0 { rev_p = mk_getenv(ar, "SYLPHX_GIT_SHA".as_bytes(), vl); rev_l = sx_mem_load_u64(vl); }
+    if rev_p == 0 || rev_l == 0 { rev_p = mk_getenv(ar, "SOURCE_COMMIT".as_bytes(), vl); rev_l = sx_mem_load_u64(vl); }
+    if rev_p == 0 || rev_l == 0 { rev_p = mk_getenv(ar, "GIT_SHA".as_bytes(), vl); rev_l = sx_mem_load_u64(vl); }
+    if rev_p == 0 || rev_l == 0 {
+        let rb = ar + ST_SCRATCH + 10592;
+        rev_l = mk_copy_slice(rb, "unknown".as_bytes());
+        rev_p = rb;
+    }
+    let _ = sx_mem_store_u64(ar + ST_REV_P, rev_p);
+    let _ = sx_mem_store_u64(ar + ST_REV_L, rev_l);
+    let _ = sx_mem_store_u64(ar + ST_RL_START_SEC, mk_mono_sec(ar));
+    let _ = vp;
+}
+
+fn mm_print_cli(ar: u64) {
+    let bw = ar + ST_SCRATCH + 10640;
+    wb_init(bw, ar + MK_BODY_OFF, 4096);
+    wb_s(bw, "Sylphx Mark 0.1.0 (rev ".as_bytes());
+    wb_mem(bw, sx_mem_load_u64(ar + ST_REV_P), sx_mem_load_u64(ar + ST_REV_L));
+    wb_s(bw, ")\nUsage: mark\n  Serves README images: marks, badges, and live GitHub/npm cards.\n  Env: PORT HOST PUBLIC_BASE_URL DEFAULT_CREDIT RUST_LOG\n  LIVE_CLIENT_FETCHES_PER_MIN caps upstream loads per client (default 300).\n  Optional: GITHUB_TOKEN or GITHUB_TOKENS (comma-separated) raise live rate limits.\n".as_bytes());
+    let _ = mk_write_all(1, wb_ptr(bw), wb_len(bw));
+}
+
+fn mm_healthcheck(ar: u64) -> u64 {
+    let port = sx_mem_load_u64(ar + ST_PORT);
+    let fd = mk_tcp_connect_loopback(ar, port);
+    if fd == MK_NEG1 { return 1; }
+    let req = ar + ST_SCRATCH + 10700;
+    let rn = mk_copy_slice(req, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".as_bytes());
+    if mk_write_all(fd, req, rn) == 0 { let _ = sys_close(fd); return 1; }
+    let rx = ar + MK_REQ_OFF;
+    let mut tot: u64 = 0;
+    let mut done: u64 = 0;
+    while done == 0 && tot < 4096 {
+        if mk_poll_fd(ar, fd, 2000) == 0 { done = 1; }
+        else {
+            let rc = sys_read(fd, rx + tot, 4096 - tot);
+            if sys_is_err(rc) || rc == 0 { done = 1; } else { tot = tot + rc; }
+        }
+    }
+    let _ = sys_close(fd);
+    if mk_starts_s(rx, tot, "HTTP/1.1 200".as_bytes()) == 1 { 0 } else { 1 }
+}
+
+fn mm_serve_conn(ar: u64, fd: u64, client_ip: u64) {
+    let rx = ar + MK_REQ_OFF;
+    let rq = ar + ST_SCRATCH + 10800;
+    let mut reqs: u64 = 0;
+    let mut keep: u64 = 1;
+    while keep == 1 && reqs < 64 {
+        if mk_poll_fd(ar, fd, 5000) == 0 { keep = 0; }
+        else {
+            let mut rlen: u64 = 0;
+            let mut state: u64 = 0;
+            while state == 0 && rlen < 16384 {
+                let rc = sys_read(fd, rx + rlen, 16384 - rlen);
+                if sys_is_err(rc) || rc == 0 { state = 3; }
+                else {
+                    rlen = rlen + rc;
+                    state = mh_parse_req(ar, rx, rlen, rq);
+                    if state == 0 && mk_poll_fd(ar, fd, 2000) == 0 { state = 3; }
+                }
+            }
+            if state == 1 {
+                mr_dispatch(ar, fd, rq, client_ip);
+                keep = sx_mem_load_u64(rq + 56);
+                reqs = reqs + 1;
+            } else if state == 2 {
+                let code = sx_mem_load_u64(rq + 64);
+                let reason = if code == 413 { "Payload Too Large".as_bytes() } else { "Bad Request".as_bytes() };
+                mh_send_resp(ar, fd, 0, 0, code, reason, "text/plain; charset=utf-8".as_bytes(), 0, 0, 0, 0, "".as_bytes(), 0, 0);
+                keep = 0;
+            } else {
+                keep = 0;
+            }
+        }
+    }
+    let _ = sys_close(fd);
+}
+
+fn main() -> u64 {
+    let ar = mk_arena_init();
+    if ar == 0 { return 71; }
+    mk_load_proc_files(ar);
+    mm_load_config(ar);
+    if mk_has_arg(ar, "--help".as_bytes()) == 1 || mk_has_arg(ar, "-h".as_bytes()) == 1
+        || mk_has_arg(ar, "--version".as_bytes()) == 1 || mk_has_arg(ar, "-V".as_bytes()) == 1
+    {
+        mm_print_cli(ar);
+        return 0;
+    }
+    if mk_has_arg(ar, "healthcheck".as_bytes()) == 1 {
+        return mm_healthcheck(ar);
+    }
+    mw_init(ar);
+    mi_load_simple_icons(ar);
+    mi_load_skill_icons(ar);
+    ma_load_all(ar);
+    let sig_fd = mk_setup_signals(ar);
+    let port = sx_mem_load_u64(ar + ST_PORT);
+    let lfd = mk_tcp_listen(ar, 0, port);
+    if lfd == MK_NEG1 {
+        mk_write_s(2, ar, "mark-sx: bind/listen failed\n".as_bytes());
+        return 71;
+    }
+    let ip_out = ar + ST_SCRATCH + 10944;
+    let mut drain: u64 = 0;
+    while drain == 0 {
+        let ev = mk_poll_listen(ar, lfd, sig_fd, 500);
+        if ev == 2 {
+            drain = 1;
+        } else if ev == 1 {
+            let cfd = mk_accept(ar, lfd, ip_out);
+            if cfd != MK_NEG1 {
+                mm_serve_conn(ar, cfd, sx_mem_load_u64(ip_out));
+            }
+        }
+    }
+    let _ = sys_close(lfd);
+    if sig_fd != MK_NEG1 { let _ = sys_close(sig_fd); }
+    0
+}

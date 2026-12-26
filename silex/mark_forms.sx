@@ -1,0 +1,392 @@
+// readme-mark/silex/mark_forms.sx — Badge/Score/Deploy/Hero/Profile/Strip/Tiles/Icons/Capsule SVG renderers.
+
+fn mf_score_grade_color(frac_x10000: u64, dst: u64) -> u64 {
+    if frac_x10000 < 5000 { return mk_copy_slice(dst, "red".as_bytes()); }
+    if frac_x10000 < 7000 { return mk_copy_slice(dst, "orange".as_bytes()); }
+    if frac_x10000 < 8000 { return mk_copy_slice(dst, "yellow".as_bytes()); }
+    if frac_x10000 < 9000 { return mk_copy_slice(dst, "green".as_bytes()); }
+    mk_copy_slice(dst, "brightgreen".as_bytes())
+}
+
+fn mf_init_badge_from_query(ar: u64, b: u64, qtbl: u64, qcnt: u64, msg_p: u64, msg_l: u64, def_col_p: u64, def_col_l: u64, has_lbl_ovr: u64, lbl_ovr_p: u64, lbl_ovr_l: u64, has_col_ovr: u64, col_ovr_p: u64, col_ovr_l: u64) {
+    mk_zero(b, 192);
+    let vp = ar + ST_SCRATCH + 7000; let vl = ar + ST_SCRATCH + 7008;
+    let st_ok = mc_qget(qtbl, qcnt, "style".as_bytes(), vp, vl);
+    let st = if st_ok == 1 { mb_parse_style(sx_mem_load_u64(vp), sx_mem_load_u64(vl)) } else { MB_FLAT };
+    let _ = sx_mem_store_u64(b, st);
+    let f_ok = mc_qget(qtbl, qcnt, "font".as_bytes(), vp, vl);
+    let mono = if f_ok == 1 && mk_eq_ci_s(sx_mem_load_u64(vp), sx_mem_load_u64(vl), "mono".as_bytes()) == 1 { 1 } else { 0 };
+    let _ = sx_mem_store_u64(b + 8, mono);
+
+    // Label: query ?label= wins over path override
+    let lbl_buf = ar + MK_TMP_OFF + 720896;
+    let mut raw_lp = lbl_ovr_p; let mut raw_ll = lbl_ovr_l;
+    if mc_qget(qtbl, qcnt, "label".as_bytes(), vp, vl) == 1 {
+        raw_lp = sx_mem_load_u64(vp); raw_ll = sx_mem_load_u64(vl);
+    } else if has_lbl_ovr == 0 {
+        raw_lp = 0; raw_ll = 0;
+    }
+    let ll = mc_cap_text(raw_lp, raw_ll, lbl_buf, 512, 80);
+    let _ = sx_mem_store_u64(b + 16, lbl_buf);
+    let _ = sx_mem_store_u64(b + 24, ll);
+
+    let msg_buf = ar + MK_TMP_OFF + 721920;
+    let ml = mc_cap_text(msg_p, msg_l, msg_buf, 768, 120);
+    let _ = sx_mem_store_u64(b + 32, msg_buf);
+    let _ = sx_mem_store_u64(b + 40, ml);
+
+    let lcol_dst = ar + ST_SCRATCH + 7040;
+    let col_dst = ar + ST_SCRATCH + 7072;
+    let th_buf = ar + ST_SCRATCH + 7104;
+    let th_ok = mc_qget(qtbl, qcnt, "theme".as_bytes(), vp, vl);
+    if th_ok == 1 && mp_theme_get(ar, sx_mem_load_u64(vp), sx_mem_load_u64(vl), th_buf) == 1 {
+        mk_copy(lcol_dst, th_buf, 7);
+        mk_copy(col_dst, th_buf + 48, 7);
+        let _ = sx_mem_store_u64(b + 48, lcol_dst); let _ = sx_mem_store_u64(b + 56, 7);
+        let _ = sx_mem_store_u64(b + 64, col_dst); let _ = sx_mem_store_u64(b + 72, 7);
+        let _ = sx_mem_store_u64(b + 80, 0);
+    } else {
+        let fb_src = ar + ST_SCRATCH + 7200;
+        let _ = mk_copy_slice(fb_src, "4A90E2".as_bytes());
+        let fb_buf = ar + ST_SCRATCH + 7216;
+        let fb_l = mp_resolve_paint(ar, def_col_p, def_col_l, 1, fb_src, 6, fb_buf);
+        let lc_ok = mc_qget(qtbl, qcnt, "labelColor".as_bytes(), vp, vl);
+        let lc_l = mp_resolve_paint(ar, sx_mem_load_u64(vp), sx_mem_load_u64(vl), lc_ok, fb_buf, 0, lcol_dst);
+        let mut c_ok: u64 = 0; let mut c_p: u64 = 0; let mut c_l: u64 = 0;
+        if mc_qget(qtbl, qcnt, "color".as_bytes(), vp, vl) == 1 {
+            c_ok = 1; c_p = sx_mem_load_u64(vp); c_l = sx_mem_load_u64(vl);
+        } else if has_col_ovr != 0 {
+            c_ok = 1; c_p = col_ovr_p; c_l = col_ovr_l;
+        }
+        let cl = mp_resolve_paint(ar, c_p, c_l, c_ok, fb_buf, fb_l, col_dst);
+        let _ = sx_mem_store_u64(b + 48, lcol_dst); let _ = sx_mem_store_u64(b + 56, lc_l);
+        let _ = sx_mem_store_u64(b + 64, col_dst); let _ = sx_mem_store_u64(b + 72, cl);
+        let _ = sx_mem_store_u64(b + 80, lc_ok);
+    }
+    let logo_ok = mc_qget(qtbl, qcnt, "logo".as_bytes(), vp, vl);
+    let lg_p = sx_mem_load_u64(vp); let lg_l = sx_mem_load_u64(vl);
+    let lcol_ok = mc_qget(qtbl, qcnt, "logoColor".as_bytes(), vp, vl);
+    let lc2_p = sx_mem_load_u64(vp); let lc2_l = sx_mem_load_u64(vl);
+    let lw_ok = mc_qget(qtbl, qcnt, "logoWidth".as_bytes(), vp, vl);
+    let lw_p = sx_mem_load_u64(vp); let lw_l = sx_mem_load_u64(vl);
+    if logo_ok == 1 { mb_attach_logo(ar, b, lg_p, lg_l, lc2_p, lc2_l, lcol_ok, lw_p, lw_l, lw_ok); }
+}
+
+fn mf_shields_color_mem(ar: u64, has_col: u64, col_p: u64, col_l: u64, miss_is_grey: u64, out_p: u64) -> u64 {
+    if has_col != 0 {
+        let tmp = ar + ST_SCRATCH + 7300;
+        if mp_css_color(ar, col_p, col_l, tmp) != 0 {
+            mk_copy(out_p, col_p, col_l);
+            return col_l;
+        }
+        return mk_copy_slice(out_p, "brightgreen".as_bytes());
+    }
+    if miss_is_grey != 0 { return mk_copy_slice(out_p, "lightgrey".as_bytes()); }
+    0
+}
+
+fn mf_render_badge_path(ar: u64, w: u64, tail_p: u64, tail_l: u64, qtbl: u64, qcnt: u64) {
+    let segs = ar + ST_SCRATCH + 7400;
+    let scnt = mc_split_badge_segs(tail_p, tail_l, segs, 64);
+    let dec_a = ar + MK_TMP_OFF + 729088;
+    let lbl_d = ar + MK_TMP_OFF + 731136;
+    let msg_d = ar + MK_TMP_OFF + 733184;
+    let col_d = ar + MK_TMP_OFF + 735232;
+    let mut lbl_l: u64 = 0; let mut msg_l: u64 = 0; let mut col_l: u64 = 0; let mut has_col: u64 = 0;
+    if scnt <= 1 {
+        let tl = mc_pct_decode(tail_p, tail_l, dec_a, 2000, 0);
+        msg_l = mc_shields_escape(dec_a, tl, msg_d, 2000);
+    } else if scnt == 2 {
+        let s0p = tail_p + sx_mem_load_u64(segs); let s0l = sx_mem_load_u64(segs + 8);
+        let s1p = tail_p + sx_mem_load_u64(segs + 16); let s1l = sx_mem_load_u64(segs + 24);
+        let t0 = mc_pct_decode(s0p, s0l, dec_a, 2000, 0);
+        msg_l = mc_shields_escape(dec_a, t0, msg_d, 2000);
+        let t1 = mc_pct_decode(s1p, s1l, dec_a, 2000, 0);
+        col_l = mc_shields_escape(dec_a, t1, col_d, 2000);
+        has_col = 1;
+    } else {
+        let s0p = tail_p + sx_mem_load_u64(segs); let s0l = sx_mem_load_u64(segs + 8);
+        let t0 = mc_pct_decode(s0p, s0l, dec_a, 2000, 0);
+        lbl_l = mc_shields_escape(dec_a, t0, lbl_d, 2000);
+        let last = scnt - 1;
+        let slp = tail_p + sx_mem_load_u64(segs + last * 16); let sll = sx_mem_load_u64(segs + last * 16 + 8);
+        let tl = mc_pct_decode(slp, sll, dec_a, 2000, 0);
+        col_l = mc_shields_escape(dec_a, tl, col_d, 2000);
+        has_col = 1;
+        let mut mw: u64 = 0;
+        let mut i: u64 = 1;
+        while i < last {
+            if i > 1 && mw < 2000 { mk_st_u8(msg_d + mw, 45); mw = mw + 1; }
+            let sp = tail_p + sx_mem_load_u64(segs + i * 16); let sl = sx_mem_load_u64(segs + i * 16 + 8);
+            let td = mc_pct_decode(sp, sl, dec_a, 2000, 0);
+            mw = mw + mc_shields_escape(dec_a, td, msg_d + mw, 2000 - mw);
+            i = i + 1;
+        }
+        msg_l = mw;
+    }
+    let vp = ar + ST_SCRATCH + 7000; let vl = ar + ST_SCRATCH + 7008;
+    let qcol_ok = mc_qget(qtbl, qcnt, "color".as_bytes(), vp, vl);
+    let col_ovr = ar + ST_SCRATCH + 8000;
+    let eff_cl = if qcol_ok == 1 {
+        mf_shields_color_mem(ar, 1, sx_mem_load_u64(vp), sx_mem_load_u64(vl), 0, col_ovr)
+    } else if has_col != 0 {
+        mf_shields_color_mem(ar, 1, col_d, col_l, 0, col_ovr)
+    } else { 0 };
+    let def_c = ar + ST_SCRATCH + 8064;
+    let def_cl = mk_copy_slice(def_c, "4A90E2".as_bytes());
+    let b = ar + ST_SCRATCH + 8192;
+    mf_init_badge_from_query(ar, b, qtbl, qcnt, msg_d, msg_l, def_c, def_cl, 1, lbl_d, lbl_l, if eff_cl > 0 { 1 } else { 0 }, col_ovr, eff_cl);
+    mb_compose(ar, w, b);
+}
+
+fn mf_render_pill(ar: u64, w: u64, qtbl: u64, qcnt: u64, grey_default: u64) {
+    let vp = ar + ST_SCRATCH + 7000; let vl = ar + ST_SCRATCH + 7008;
+    let msg_ok = mc_qget(qtbl, qcnt, "message".as_bytes(), vp, vl);
+    let msg_b = ar + ST_SCRATCH + 8100;
+    let mut mp = sx_mem_load_u64(vp); let mut ml = sx_mem_load_u64(vl);
+    if msg_ok == 0 || ml == 0 {
+        ml = mk_copy_slice(msg_b, "ok".as_bytes());
+        mp = msg_b;
+    }
+    let col_ovr = ar + ST_SCRATCH + 8000;
+    let qcol_ok = mc_qget(qtbl, qcnt, "color".as_bytes(), vp, vl);
+    let eff_cl = if qcol_ok == 1 || grey_default != 0 {
+        mf_shields_color_mem(ar, qcol_ok, sx_mem_load_u64(vp), sx_mem_load_u64(vl), grey_default, col_ovr)
+    } else { 0 };
+    let def_c = ar + ST_SCRATCH + 8064;
+    let def_cl = mk_copy_slice(def_c, "4A90E2".as_bytes());
+    let b = ar + ST_SCRATCH + 8192;
+    mf_init_badge_from_query(ar, b, qtbl, qcnt, mp, ml, def_c, def_cl, 0, 0, 0, if eff_cl > 0 { 1 } else { 0 }, col_ovr, eff_cl);
+    mb_compose(ar, w, b);
+}
+
+fn mf_render_score(ar: u64, w: u64, qtbl: u64, qcnt: u64) {
+    let vp = ar + ST_SCRATCH + 7000; let vl = ar + ST_SCRATCH + 7008;
+    let nb = ar + ST_SCRATCH + 8080;
+    let mut max_x100: u64 = 10000;
+    if mc_qget(qtbl, qcnt, "max".as_bytes(), vp, vl) == 1 && mc_parse_fixed2(sx_mem_load_u64(vp), sx_mem_load_u64(vl), nb) == 1 {
+        let m = sx_mem_load_u64(nb);
+        if m > 0 { max_x100 = m; }
+    }
+    let has_val = mc_qget(qtbl, qcnt, "value".as_bytes(), vp, vl) == 1 && mc_parse_fixed2(sx_mem_load_u64(vp), sx_mem_load_u64(vl), nb) == 1;
+    let msg_b = ar + ST_SCRATCH + 8400;
+    let def_c = ar + ST_SCRATCH + 8064;
+    let mw = ar + ST_SCRATCH + 8464;
+    wb_init(mw, msg_b, 64);
+    let mut frac_x10000: u64 = 0;
+    let mut def_cl: u64 = 0;
+    if has_val {
+        let raw_v = sx_mem_load_u64(nb);
+        let v = if raw_v > max_x100 { max_x100 } else { raw_v };
+        frac_x10000 = (v * 10000) / max_x100;
+        def_cl = mf_score_grade_color(frac_x10000, def_c);
+        wb_fixed2(mw, v);
+        if max_x100 != 10000 { wb_b(mw, 47); wb_fixed2(mw, max_x100); }
+    } else {
+        wb_s(mw, "n/a".as_bytes());
+        def_cl = mk_copy_slice(def_c, "lightgrey".as_bytes());
+    }
+    let lbl_def = ar + ST_SCRATCH + 8500;
+    let ld_l = mk_copy_slice(lbl_def, "score".as_bytes());
+    let b = ar + ST_SCRATCH + 8192;
+    mf_init_badge_from_query(ar, b, qtbl, qcnt, msg_b, wb_len(mw), def_c, def_cl, 1, lbl_def, ld_l, 0, 0, 0);
+    let _ = sx_mem_store_u64(b + 88, 1);
+    let _ = sx_mem_store_u64(b + 96, frac_x10000);
+    mb_compose(ar, w, b);
+}
+
+fn mf_render_deploy(ar: u64, w: u64, qtbl: u64, qcnt: u64) {
+    let vp = ar + ST_SCRATCH + 7000; let vl = ar + ST_SCRATCH + 7008;
+    let svc_buf = ar + ST_SCRATCH + 8600;
+    let mut sp: u64 = 0; let mut sl: u64 = 0;
+    if mc_qget(qtbl, qcnt, "service".as_bytes(), vp, vl) == 1 && sx_mem_load_u64(vl) > 0 {
+        sl = mc_cap_text(sx_mem_load_u64(vp), sx_mem_load_u64(vl), svc_buf, 160, 40);
+        sp = svc_buf;
+    } else {
+        sl = mk_copy_slice(svc_buf, "Sylphx".as_bytes());
+        sp = svc_buf;
+    }
+    let lbl_def = ar + ST_SCRATCH + 8500;
+    let ld_l = mk_copy_slice(lbl_def, "Deploy on".as_bytes());
+    let def_c = ar + ST_SCRATCH + 8064;
+    let def_cl = mk_copy_slice(def_c, "0A0C12".as_bytes());
+    let b = ar + ST_SCRATCH + 8192;
+    mf_init_badge_from_query(ar, b, qtbl, qcnt, sp, sl, def_c, def_cl, 1, lbl_def, ld_l, 0, 0, 0);
+    if sx_mem_load_u64(b + 104) == 0 {
+        let _ = sx_mem_store_u64(b + 104, 3); // DeployMark vector dot-in-ring
+        let _ = sx_mem_store_u64(b + 112, 14);
+    }
+    mb_compose(ar, w, b);
+}
+
+// Skill-icons grid (/icons?i=js,ts,rust&theme=dark&perline=15) & /api/v1/mark/tiles
+fn mf_render_tiles(ar: u64, w: u64, qtbl: u64, qcnt: u64, ids_key_strip: u64) {
+    let vp = ar + ST_SCRATCH + 7000; let vl = ar + ST_SCRATCH + 7008;
+    let mut ids_p: u64 = 0; let mut ids_l: u64 = 0;
+    if ids_key_strip != 0 {
+        if mc_qget(qtbl, qcnt, "icons".as_bytes(), vp, vl) == 1 { ids_p = sx_mem_load_u64(vp); ids_l = sx_mem_load_u64(vl); }
+    } else if mc_qget(qtbl, qcnt, "i".as_bytes(), vp, vl) == 1 {
+        ids_p = sx_mem_load_u64(vp); ids_l = sx_mem_load_u64(vl);
+    } else if mc_qget(qtbl, qcnt, "icons".as_bytes(), vp, vl) == 1 {
+        ids_p = sx_mem_load_u64(vp); ids_l = sx_mem_load_u64(vl);
+    }
+    let mut light: u64 = 0;
+    if mc_qget(qtbl, qcnt, "theme".as_bytes(), vp, vl) == 1 || mc_qget(qtbl, qcnt, "t".as_bytes(), vp, vl) == 1 {
+        if mk_eq_ci_s(sx_mem_load_u64(vp), sx_mem_load_u64(vl), "light".as_bytes()) == 1 { light = 1; }
+    }
+    let nb = ar + ST_SCRATCH + 8080;
+    let mut perline: u64 = 15;
+    if mc_qget(qtbl, qcnt, "perline".as_bytes(), vp, vl) == 1 && mc_parse_u64(sx_mem_load_u64(vp), sx_mem_load_u64(vl), nb) == 1 {
+        let v = sx_mem_load_u64(nb);
+        perline = if v < 1 { 1 } else if v > 50 { 50 } else { v };
+    }
+    // Collect up to 300 resolved tile entries (ptr to brand entry or 0, hex override)
+    let tile_b = ar + MK_TMP_OFF + 737280;
+    let max_n: u64 = if ids_key_strip != 0 { 60 } else { 300 };
+    let mut cnt: u64 = 0;
+    let mut pos: u64 = 0;
+    let sk_out = ar + ST_SCRATCH + 8800;
+    while pos < ids_l && cnt < max_n {
+        let cm = mk_find_byte(ids_p + pos, ids_l - pos, 44);
+        let il = if cm == MK_NEG1 { ids_l - pos } else { cm };
+        let tp = ar + ST_SCRATCH + 8840; let tl = ar + ST_SCRATCH + 8848;
+        mc_trim(ids_p + pos, il, tp, tl);
+        let idp = sx_mem_load_u64(tp); let idl = sx_mem_load_u64(tl);
+        if idl > 0 {
+            let found_sk = mi_lookup_skill(ar, idp, idl, sk_out);
+            let tgt_p = if found_sk == 1 { sx_mem_load_u64(sk_out) } else { idp };
+            let tgt_l = if found_sk == 1 { sx_mem_load_u64(sk_out + 8) } else { idl };
+            let bep = mi_lookup_brand(ar, tgt_p, tgt_l);
+            if bep != 0 {
+                let _ = sx_mem_store_u64(tile_b + cnt * 24, bep);
+                let _ = sx_mem_store_u64(tile_b + cnt * 24 + 8, if found_sk == 1 { sx_mem_load_u64(sk_out + 16) } else { 0 });
+                let _ = sx_mem_store_u64(tile_b + cnt * 24 + 16, if found_sk == 1 { sx_mem_load_u64(sk_out + 24) } else { 0 });
+                cnt = cnt + 1;
+            }
+        }
+        if cm == MK_NEG1 { pos = ids_l; } else { pos = pos + cm + 1; }
+    }
+    if ids_key_strip != 0 {
+        let tw = if cnt == 0 { 120 } else { cnt * 36 + 12 };
+        mb_write_svg_open(w, tw * 100, 36);
+        let mut i: u64 = 0;
+        while i < cnt {
+            let ep = sx_mem_load_u64(tile_b + i * 24);
+            let x = 6 + i * 36;
+            wb_s(w, "<path transform=\"translate(".as_bytes()); wb_u64(w, x);
+            wb_s(w, " 6) scale(1)\" fill=\"#".as_bytes());
+            wb_mem(w, sx_mem_load_u64(ep + 16), sx_mem_load_u64(ep + 24));
+            wb_s(w, "\" d=\"".as_bytes());
+            wb_mem(w, sx_mem_load_u64(ep + 48), sx_mem_load_u64(ep + 56));
+            wb_s(w, "\"/>".as_bytes());
+            i = i + 1;
+        }
+        wb_s(w, "</svg>".as_bytes());
+        return;
+    }
+    let cols = if cnt < perline { if cnt == 0 { 1 } else { cnt } } else { perline };
+    let rows = if cnt == 0 { 1 } else { (cnt + perline - 1) / perline };
+    let cell: u64 = 48; let gap: u64 = 12;
+    let width = cols * cell + (cols - 1) * gap;
+    let height = rows * cell + (rows - 1) * gap;
+    mb_write_svg_open(w, width * 100, height);
+    let mut i: u64 = 0;
+    while i < cnt {
+        let ep = sx_mem_load_u64(tile_b + i * 24);
+        let x = (i % perline) * (cell + gap);
+        let y = (i / perline) * (cell + gap);
+        let tile_bg = if light != 0 { "#F4F2EE".as_bytes() } else { "#242938".as_bytes() };
+        let hp = if sx_mem_load_u64(tile_b + i * 24 + 16) > 0 { sx_mem_load_u64(tile_b + i * 24 + 8) } else { sx_mem_load_u64(ep + 16) };
+        let hl = if sx_mem_load_u64(tile_b + i * 24 + 16) > 0 { sx_mem_load_u64(tile_b + i * 24 + 16) } else { sx_mem_load_u64(ep + 24) };
+        wb_s(w, "<g transform=\"translate(".as_bytes()); wb_u64(w, x); wb_b(w, 32); wb_u64(w, y);
+        wb_s(w, ")\"><rect width=\"48\" height=\"48\" rx=\"11\" fill=\"".as_bytes()); wb_s(w, tile_bg);
+        wb_s(w, "\"/><path transform=\"translate(10 10) scale(1.1667)\" fill=\"#".as_bytes()); wb_mem(w, hp, hl);
+        wb_s(w, "\" d=\"".as_bytes()); wb_mem(w, sx_mem_load_u64(ep + 48), sx_mem_load_u64(ep + 56));
+        wb_s(w, "\"/></g>".as_bytes());
+        i = i + 1;
+    }
+    wb_s(w, "</svg>".as_bytes());
+}
+
+// Hero / profile / capsule-render banner SVG renderer
+fn mf_render_hero(ar: u64, w: u64, qtbl: u64, qcnt: u64, is_capsule: u64, is_profile: u64) {
+    let vp = ar + ST_SCRATCH + 7000; let vl = ar + ST_SCRATCH + 7008;
+    let nb = ar + ST_SCRATCH + 8080;
+    let mut width: u64 = 854;
+    let mut height: u64 = if is_capsule != 0 { 120 } else if is_profile != 0 { 260 } else { 220 };
+    if mc_qget(qtbl, qcnt, "width".as_bytes(), vp, vl) == 1 && mc_parse_u64(sx_mem_load_u64(vp), sx_mem_load_u64(vl), nb) == 1 {
+        let v = sx_mem_load_u64(nb); if v >= 120 && v <= 2400 { width = v; }
+    }
+    if mc_qget(qtbl, qcnt, "height".as_bytes(), vp, vl) == 1 && mc_parse_u64(sx_mem_load_u64(vp), sx_mem_load_u64(vl), nb) == 1 {
+        let v = sx_mem_load_u64(nb); if v >= 40 && v <= 1200 { height = v; }
+    }
+    let th_buf = ar + ST_SCRATCH + 7104;
+    let th_ok = mc_qget(qtbl, qcnt, "theme".as_bytes(), vp, vl);
+    if th_ok == 0 || mp_theme_get(ar, sx_mem_load_u64(vp), sx_mem_load_u64(vl), th_buf) == 0 {
+        let dt = ar + ST_SCRATCH + 7200;
+        let _ = mk_copy_slice(dt, "dark".as_bytes());
+        let _ = mp_theme_get(ar, dt, 4, th_buf);
+    }
+    let col_dst = ar + ST_SCRATCH + 7072;
+    let has_c = mc_qget(qtbl, qcnt, "color".as_bytes(), vp, vl);
+    let mut a1_p = th_buf + 48; let mut a1_l: u64 = 7;
+    if has_c == 1 && mp_css_color(ar, sx_mem_load_u64(vp), sx_mem_load_u64(vl), col_dst) != 0 {
+        a1_p = col_dst; a1_l = 7;
+    }
+    let text_buf = ar + MK_TMP_OFF + 753664;
+    let desc_buf = ar + MK_TMP_OFF + 755712;
+    let dec_tmp = ar + MK_TMP_OFF + 757760;
+    let mut tl: u64 = 0; let mut dl: u64 = 0;
+    if mc_qget(qtbl, qcnt, "text".as_bytes(), vp, vl) == 1 {
+        let nl = mc_replace_nl(sx_mem_load_u64(vp), sx_mem_load_u64(vl), dec_tmp, 1024);
+        tl = mc_cap_text(dec_tmp, nl, text_buf, 1024, 500);
+    } else {
+        tl = mk_copy_slice(text_buf, "Mark".as_bytes());
+    }
+    if mc_qget(qtbl, qcnt, "desc".as_bytes(), vp, vl) == 1 {
+        let nl = mc_replace_nl(sx_mem_load_u64(vp), sx_mem_load_u64(vl), dec_tmp, 512);
+        dl = mc_cap_text(dec_tmp, nl, desc_buf, 512, 240);
+    }
+    let is_left = if mc_qget(qtbl, qcnt, "layout".as_bytes(), vp, vl) == 1 && mk_eq_ci_s(sx_mem_load_u64(vp), sx_mem_load_u64(vl), "left".as_bytes()) == 1 { 1 } else { 0 };
+    let is_mono = if mc_qget(qtbl, qcnt, "font".as_bytes(), vp, vl) == 1 && mk_eq_ci_s(sx_mem_load_u64(vp), sx_mem_load_u64(vl), "mono".as_bytes()) == 1 { 1 } else { 0 };
+    mb_write_svg_open(w, width * 100, height);
+    wb_s(w, "<defs><linearGradient id=\"bg\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"".as_bytes());
+    wb_mem(w, th_buf, 7);
+    wb_s(w, "\"/><stop offset=\"1\" stop-color=\"".as_bytes());
+    wb_mem(w, a1_p, a1_l);
+    wb_s(w, "\" stop-opacity=\".35\"/></linearGradient></defs><rect width=\"".as_bytes());
+    wb_u64(w, width); wb_s(w, "\" height=\"".as_bytes()); wb_u64(w, height);
+    wb_s(w, "\" rx=\"16\" fill=\"".as_bytes()); wb_mem(w, th_buf, 7);
+    wb_s(w, "\"/><rect width=\"".as_bytes()); wb_u64(w, width);
+    wb_s(w, "\" height=\"".as_bytes()); wb_u64(w, height);
+    wb_s(w, "\" rx=\"16\" fill=\"url(#bg)\"/>".as_bytes());
+    if is_capsule != 0 {
+        wb_s(w, "<path fill=\"".as_bytes()); wb_mem(w, a1_p, a1_l);
+        wb_s(w, "\" fill-opacity=\".25\" d=\"M0 ".as_bytes()); wb_u64(w, (height * 6) / 10);
+        wb_s(w, " Q ".as_bytes()); wb_u64(w, width / 4); wb_b(w, 32); wb_u64(w, (height * 4) / 10);
+        wb_s(w, " ".as_bytes()); wb_u64(w, width / 2); wb_b(w, 32); wb_u64(w, (height * 65) / 100);
+        wb_s(w, " T ".as_bytes()); wb_u64(w, width); wb_b(w, 32); wb_u64(w, (height * 55) / 100);
+        wb_s(w, " V ".as_bytes()); wb_u64(w, height); wb_s(w, " H 0 Z\"/>".as_bytes());
+    }
+    let tx = if is_left != 0 { 48 } else { width / 2 };
+    let ty = if dl > 0 { (height * 46) / 100 } else { (height * 54) / 100 };
+    let fs: u64 = if is_capsule != 0 { 52 } else { 44 };
+    wb_s(w, "<text x=\"".as_bytes()); wb_u64(w, tx); wb_s(w, "\" y=\"".as_bytes()); wb_u64(w, ty);
+    wb_s(w, "\" fill=\"".as_bytes()); wb_mem(w, th_buf + 32, 7);
+    wb_s(w, "\" text-anchor=\"".as_bytes());
+    if is_left != 0 { wb_s(w, "start".as_bytes()); } else { wb_s(w, "middle".as_bytes()); }
+    wb_s(w, "\" font-family=\"".as_bytes());
+    if is_mono != 0 { wb_s(w, "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace".as_bytes()); }
+    else { wb_s(w, "Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif".as_bytes()); }
+    wb_s(w, "\" font-size=\"".as_bytes()); wb_u64(w, fs);
+    wb_s(w, "\" font-weight=\"700\">".as_bytes()); wb_xml_esc(w, text_buf, tl); wb_s(w, "</text>".as_bytes());
+    if dl > 0 {
+        wb_s(w, "<text x=\"".as_bytes()); wb_u64(w, tx); wb_s(w, "\" y=\"".as_bytes()); wb_u64(w, ty + 34);
+        wb_s(w, "\" fill=\"".as_bytes()); wb_mem(w, th_buf + 32, 7);
+        wb_s(w, "\" opacity=\".8\" text-anchor=\"".as_bytes());
+        if is_left != 0 { wb_s(w, "start".as_bytes()); } else { wb_s(w, "middle".as_bytes()); }
+        wb_s(w, "\" font-family=\"Inter,ui-sans-serif,system-ui,sans-serif\" font-size=\"18\">".as_bytes());
+        wb_xml_esc(w, desc_buf, dl); wb_s(w, "</text>".as_bytes());
+    }
+    wb_s(w, "</svg>".as_bytes());
+}
