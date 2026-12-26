@@ -681,9 +681,6 @@ async fn sign_in_is_optional_and_only_hands_off_to_platform() {
 
 #[tokio::test]
 async fn public_policy_tracks_the_representation_not_the_path() {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    use ring::digest::{digest, SHA256};
-
     for path in [
         "/",
         "/?form=hero&text=Hi",
@@ -724,7 +721,7 @@ async fn public_policy_tracks_the_representation_not_the_path() {
                 .split_once("</script>")
                 .unwrap()
                 .0;
-            let hash = STANDARD.encode(digest(&SHA256, js.as_bytes()));
+            let hash = mark::codec::base64_standard(&mark::codec::sha256(js.as_bytes()));
             assert!(csp.contains(&format!("script-src 'sha256-{hash}';")));
         } else {
             assert!(csp.contains("script-src 'none'"));

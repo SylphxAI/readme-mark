@@ -6,14 +6,11 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use bytes::Bytes;
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use ring::digest::{digest, SHA256};
 
 use super::response::{etag_header_bytes, etag_matches, if_none_match};
 
@@ -39,7 +36,7 @@ pub(super) fn page_csp(html: &str) -> HeaderValue {
     let source = match script {
         Some((js, _)) => format!(
             "'sha256-{}'",
-            STANDARD.encode(digest(&SHA256, js.as_bytes()))
+            crate::codec::base64_standard(&crate::codec::sha256(js.as_bytes()))
         ),
         None => "'none'".to_string(),
     };

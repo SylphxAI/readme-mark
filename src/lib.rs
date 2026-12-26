@@ -10,6 +10,8 @@
 
 pub mod bootstrap;
 pub mod capabilities;
+#[doc(hidden)]
+pub mod codec;
 pub mod interfaces;
 pub mod signals;
 

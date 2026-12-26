@@ -50,9 +50,7 @@ fn split_single_dashes(s: &str) -> Vec<String> {
 }
 
 fn percent_decode(s: &str) -> String {
-    urlencoding::decode(s)
-        .map(|c| c.into_owned())
-        .unwrap_or_else(|_| s.to_string())
+    crate::codec::percent_decode(s)
 }
 
 /// shields `escapeFormat`: a run of `n` underscores becomes `n / 2`
