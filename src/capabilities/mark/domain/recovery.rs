@@ -121,9 +121,7 @@ pub fn parse_public_mark_url(raw: &str) -> Option<StudioBoot> {
 
 fn percent_decode(s: &str) -> String {
     let plus = s.replace('+', " ");
-    urlencoding::decode(&plus)
-        .map(|c| c.into_owned())
-        .unwrap_or(plus)
+    crate::codec::percent_decode(&plus)
 }
 
 fn decode_text_value(s: &str) -> String {
@@ -401,9 +399,7 @@ fn query_pairs(query: &str) -> HashMap<String, String> {
         };
         let key = percent_decode(k);
         if key == "url" {
-            let nested = urlencoding::decode(v)
-                .map(|c| c.into_owned())
-                .unwrap_or_else(|_| v.to_string());
+            let nested = crate::codec::percent_decode(v);
             out.insert(key, nested);
             continue;
         }

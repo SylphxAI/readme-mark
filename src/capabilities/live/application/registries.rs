@@ -145,7 +145,7 @@ pub(crate) async fn bundle_size(
 ) -> Result<Option<BundleSize>, UpstreamError> {
     let url = format!(
         "https://bundlephobia.com/api/size?package={}",
-        urlencoding::encode(package)
+        crate::codec::percent_encode(package)
     );
     let v = json(up, url).await?;
     Ok(v.and_then(|v| {

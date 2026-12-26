@@ -115,7 +115,7 @@ async fn unknown_subjects_and_kinds_stay_calm_badges() {
 
 #[tokio::test]
 async fn endpoint_failures_are_badges_not_errors() {
-    let enc = |u: &str| format!("/endpoint?url={}", urlencoding::encode(u));
+    let enc = |u: &str| format!("/endpoint?url={}", mark::codec::percent_encode(u));
     for (path, needle) in [
         ("/endpoint".to_string(), "url required"),
         (
@@ -172,7 +172,7 @@ async fn endpoint_refuses_private_and_unsafe_urls() {
         "file:///etc/passwd",
         "ftp://status.example.test/mark.json",
     ] {
-        let path = format!("/endpoint?url={}", urlencoding::encode(raw));
+        let path = format!("/endpoint?url={}", mark::codec::percent_encode(raw));
         let (status, h, body) = get(&path).await;
         assert_svg(&path, status, &h, &body);
         assert!(!body.contains("passing"), "{raw} leaked: {body}");

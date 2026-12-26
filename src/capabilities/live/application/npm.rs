@@ -39,7 +39,7 @@ pub(crate) async fn package(
     let url = format!(
         "https://registry.npmjs.org/{}/{}",
         name.replace('/', "%2F"),
-        urlencoding::encode(tag)
+        crate::codec::percent_encode(tag)
     );
     let Some(v) = read(up, url).await? else {
         return Ok(None);

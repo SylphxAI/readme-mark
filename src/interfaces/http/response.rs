@@ -59,7 +59,7 @@ pub(crate) fn parse_bool(v: Option<&str>, default: bool) -> bool {
 }
 
 pub(crate) fn decode_text(s: String) -> String {
-    let decoded = urlencoding::decode(&s).map(|c| c.into_owned()).unwrap_or(s);
+    let decoded = crate::codec::percent_decode(&s);
     decoded.replace("-nl-", "\n")
 }
 

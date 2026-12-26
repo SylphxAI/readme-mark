@@ -182,7 +182,7 @@ pub(crate) async fn search_count(
     up: &dyn Upstream,
     query: &str,
 ) -> Result<Option<u64>, UpstreamError> {
-    let q = urlencoding::encode(query);
+    let q = crate::codec::percent_encode(query);
     let url = format!("{API}/search/issues?q={q}&per_page=1");
     Ok(read(up, Resource::Search, url)
         .await?
@@ -278,7 +278,7 @@ pub(crate) async fn last_commit(
     branch: Option<&str>,
 ) -> Result<Option<Option<String>>, UpstreamError> {
     let sha = branch
-        .map(|b| format!("&sha={}", urlencoding::encode(b)))
+        .map(|b| format!("&sha={}", crate::codec::percent_encode(b)))
         .unwrap_or_default();
     let url = format!("{API}/repos/{owner}/{name}/commits?per_page=1{sha}");
     let v = match read(up, Resource::Core, url).await {
@@ -306,11 +306,11 @@ pub(crate) async fn workflow_run(
 ) -> Result<Option<Option<WorkflowRun>>, UpstreamError> {
     let mut url = format!(
         "{API}/repos/{owner}/{name}/actions/workflows/{}/runs?per_page=1&status=completed&exclude_pull_requests=true",
-        urlencoding::encode(file)
+        crate::codec::percent_encode(file)
     );
     for (key, value) in [("branch", branch), ("event", event)] {
         if let Some(v) = value {
-            url.push_str(&format!("&{key}={}", urlencoding::encode(v)));
+            url.push_str(&format!("&{key}={}", crate::codec::percent_encode(v)));
         }
     }
     let Some(v) = read(up, Resource::Core, url).await? else {

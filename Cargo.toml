@@ -13,11 +13,8 @@ name = "mark"
 path = "src/main.rs"
 
 [dependencies]
-base64 = "0.22"
-ring = "0.17"
 axum = "0.8"
 brotli = { version = "8", default-features = false, features = ["std"] }
-bytes = "1"
 flate2 = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 tower-http = { version = "0.7", features = ["cors", "trace", "fs"] }
@@ -25,7 +22,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-urlencoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "json", "http2"] }
 moka = { version = "0.12", features = ["future"] }
 
