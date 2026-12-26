@@ -1,7 +1,11 @@
-//! Zero-dependency RFC 4648 base64, FIPS 180-4 SHA-256, and RFC 3986 percent-coding.
+//! Zero-dependency RFC 4648 base64, FIPS 180-4 SHA-256, and RFC 3986 percent-coding
+//! backed by the single-source pure-Silex kernel (`src/mark_policy/mark_policy.sx`).
 
-const B64_STD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+use crate::mark_policy::{
+    rm_b64_pack24, rm_b64_pad_needed, rm_b64_sextet, rm_b64_std_char, rm_hex_pair_byte,
+    rm_hex_upper, rm_hex_val, rm_pct_out_len, rm_rfc3986_unreserved, rm_sha256_pad_zeros,
+};
+
 const SHA256_K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -17,19 +21,20 @@ const SHA256_K: [u32; 64] = [
 pub fn base64_standard(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(B64_STD[((n >> 18) & 0x3f) as usize] as char);
-        out.push(B64_STD[((n >> 12) & 0x3f) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            B64_STD[((n >> 6) & 0x3f) as usize] as char
+        let b0 = chunk[0] as u64;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u64;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u64;
+        let packed = rm_b64_pack24(b0, b1, b2);
+        let pad = rm_b64_pad_needed(chunk.len() as u64);
+        out.push(rm_b64_std_char(rm_b64_sextet(packed, 0)) as u8 as char);
+        out.push(rm_b64_std_char(rm_b64_sextet(packed, 1)) as u8 as char);
+        out.push(if pad < 2 {
+            rm_b64_std_char(rm_b64_sextet(packed, 2)) as u8 as char
         } else {
             '='
         });
-        out.push(if chunk.len() > 2 {
-            B64_STD[(n & 0x3f) as usize] as char
+        out.push(if pad == 0 {
+            rm_b64_std_char(rm_b64_sextet(packed, 3)) as u8 as char
         } else {
             '='
         });
@@ -46,9 +51,8 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut padded = Vec::with_capacity((data.len() + 9).div_ceil(64) * 64);
     padded.extend_from_slice(data);
     padded.push(0x80);
-    while (padded.len() % 64) != 56 {
-        padded.push(0);
-    }
+    let zeros = rm_sha256_pad_zeros(data.len() as u64) as usize;
+    padded.resize(padded.len() + zeros, 0);
     padded.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
     let mut w = [0u32; 64];
     for block in padded.as_chunks::<64>().0 {
@@ -109,26 +113,18 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 
 /// Percent-encodes every byte outside RFC 3986 unreserved characters (`A-Za-z0-9-_.~`).
 pub fn percent_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
+    let cap: usize = s.bytes().map(|b| rm_pct_out_len(b as u64) as usize).sum();
+    let mut out = String::with_capacity(cap);
     for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+        if rm_rfc3986_unreserved(b as u64) != 0 {
             out.push(b as char);
         } else {
             out.push('%');
-            out.push(HEX_UPPER[(b >> 4) as usize] as char);
-            out.push(HEX_UPPER[(b & 0x0f) as usize] as char);
+            out.push(rm_hex_upper((b >> 4) as u64) as u8 as char);
+            out.push(rm_hex_upper((b & 0x0f) as u64) as u8 as char);
         }
     }
     out
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// Decodes `%XX` sequences; preserves malformed escapes and returns `s` on invalid UTF-8.
@@ -138,8 +134,10 @@ pub fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                out.push((hi << 4) | lo);
+            let hi = rm_hex_val(bytes[i + 1] as u64);
+            let lo = rm_hex_val(bytes[i + 2] as u64);
+            if hi != 255 && lo != 255 {
+                out.push(rm_hex_pair_byte(hi, lo) as u8);
                 i += 3;
                 continue;
             }
