@@ -12,9 +12,7 @@ use crate::capabilities::live::domain::model::{CrateInfo, DockerRepo, PypiDownlo
 // duplicate-exception: identifier shape checks are one token() call each; the charsets differ.
 /// A PyPI project name (PEP 508): letters, digits, `.`, `_`, `-`.
 pub(crate) fn valid_pypi(name: &str) -> bool {
-    token(name, 214, |c| {
-        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
-    }) && !name.starts_with(['.', '-'])
+    token(name, 214, super::super::valid_name_char) && !name.starts_with(['.', '-'])
 }
 
 /// A crates.io crate name.

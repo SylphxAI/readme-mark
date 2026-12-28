@@ -181,10 +181,7 @@ pub(crate) async fn npm_badge(
         _ => "downloads",
     };
     let tag = tag.unwrap_or_else(|| "latest".into());
-    let valid_tag = tag.len() <= 64
-        && tag
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'));
+    let valid_tag = tag.len() <= 64 && tag.chars().all(super::super::valid_name_char);
     let (face, policy) = if !valid_package(&name) || !valid_tag {
         (badges::not_found(label, "package"), CachePolicy::Fallback)
     } else {
