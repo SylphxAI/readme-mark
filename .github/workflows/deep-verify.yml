@@ -27,6 +27,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: SylphxAI/.github/.github/actions/exam-room-guard@main
+        with:
+          # Audit the full push. Manual and scheduled runs have no before SHA.
+          base: ${{ github.event.before || 'HEAD^' }}
 
   deep-verify:
     uses: SylphxAI/.github/.github/workflows/async-deep-verify.yml@main
