@@ -96,12 +96,12 @@ pub fn maybe_print_cli_and_exit() -> bool {
     let Some(arg) = args.next() else { return false };
     if args.next().is_some() || !matches!(arg.to_str(), Some("--help" | "-h" | "-V" | "--version"))
     {
-        eprintln!("Usage: mark [--help | --version]. Set HOST and PORT via the environment.");
+        eprintln!("Usage: mark [-h | --help | -V | --version]. Set HOST and PORT via env.");
         std::process::exit(2);
     }
     println!(
         "Sylphx Mark {} (rev {})\n\
-         Usage: mark\n\
+         Usage: mark [-h | --help | -V | --version]\n\
          Serves README images: marks, badges, and live GitHub/npm cards.\n\
          Env: PORT HOST PUBLIC_BASE_URL DEFAULT_CREDIT RUST_LOG\n\
          LIVE_CLIENT_FETCHES_PER_MIN caps upstream loads per client (default 300).\n\
