@@ -148,17 +148,24 @@ fn emit_rust(sx_src: &str) -> (String, usize) {
 
 fn verify_with_silexc(silexc: &str, out_dir: &Path) {
     let obj = out_dir.join("mark_policy_verify.o");
+    // Object emission checks lowering; translation validation requires an archive.
+    let status = Command::new(silexc)
+        .args(["build", SX_PATH, "--emit=obj", "--prove", "-o"])
+        .arg(&obj)
+        .status()
+        .expect("run SILEXC object verification");
+    assert!(status.success(), "SILEXC object verification failed");
     let output = Command::new(silexc)
         .args([
             "build",
             SX_PATH,
             "--emit",
-            "obj",
+            "staticlib",
             "--prove",
             "--tv",
             "-o",
-            obj.to_str().expect("utf8 out path"),
         ])
+        .arg(out_dir.join("mark_policy_verify.a"))
         .output()
         .unwrap_or_else(|e| panic!("failed to run SILEXC={silexc}: {e}"));
     let combined = format!(
