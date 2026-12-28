@@ -80,6 +80,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: SylphxAI/.github/.github/actions/rust-freeze@main
+        with:
+          baseline: 357f818f5d248589803403c49b41b83c3d5588ec
       - name: Non-v7 ids on added lines (UUIDv7)
         uses: SylphxAI/.github/.github/actions/identifiers@main
 
