@@ -39,7 +39,8 @@ def http_raw(port: int, payload: bytes, timeout: float = 5.0) -> tuple[int, dict
                 break
             buf.extend(chunk)
     head, sep, body = bytes(buf).partition(b"\r\n\r\n")
-    assert sep, f"incomplete HTTP response: {bytes(buf[:120])!r}"
+    if not (sep):
+        raise AssertionError(f"incomplete HTTP response: {bytes(buf[:120])!r}")
     lines = head.decode("latin1").split("\r\n")
     status = int(lines[0].split()[1])
     hdrs: dict[str, str] = {}
@@ -74,9 +75,11 @@ def main() -> int:
 
     # 1. CLI contracts (--help, --version)
     hp = subprocess.run([bin_path, "--help"], env=env_base, cwd=str(ROOT), capture_output=True, text=True, check=True)
-    assert f"Sylphx Mark 0.1.0 (rev {rev})" in hp.stdout, hp.stdout
+    if not (f"Sylphx Mark 0.1.0 (rev {rev})" in hp.stdout):
+        raise AssertionError(hp.stdout)
     vp = subprocess.run([bin_path, "--version"], env=env_base, cwd=str(ROOT), capture_output=True, text=True, check=True)
-    assert f"rev {rev}" in vp.stdout, vp.stdout
+    if not (f"rev {rev}" in vp.stdout):
+        raise AssertionError(vp.stdout)
 
     # 2. Start server & measure cold start
     port = free_port()
@@ -95,14 +98,19 @@ def main() -> int:
                     raise RuntimeError(f"server exited early rc={proc.returncode} err={proc.stderr.read()!r}")
                 time.sleep(0.005)
         hj = json.loads(body.decode())
-        assert hj == {"ok": True, "service": "mark", "version": "0.1.0", "revision": rev}, hj
-        assert hdrs["strict-transport-security"] == "max-age=31536000; includeSubDomains"
-        assert hdrs["x-content-type-options"] == "nosniff"
-        assert hdrs["referrer-policy"] == "no-referrer"
+        if not (hj == {"ok": True, "service": "mark", "version": "0.1.0", "revision": rev}):
+            raise AssertionError(hj)
+        if not (hdrs["strict-transport-security"] == "max-age=31536000; includeSubDomains"):
+            raise AssertionError
+        if not (hdrs["x-content-type-options"] == "nosniff"):
+            raise AssertionError
+        if not (hdrs["referrer-policy"] == "no-referrer"):
+            raise AssertionError
 
         # 3. Healthcheck subcommand
         hc = subprocess.run([bin_path, "healthcheck"], env=srv_env, cwd=str(ROOT), capture_output=True, timeout=5)
-        assert hc.returncode == 0, f"healthcheck failed rc={hc.returncode}"
+        if not (hc.returncode == 0):
+            raise AssertionError(f"healthcheck failed rc={hc.returncode}")
 
         # 4. Byte-exact visual snapshot checks against real tests/snapshots/*.svg
         snap_names = sorted(
@@ -151,13 +159,20 @@ def main() -> int:
             want = (SNAPS / f"{name}.svg").read_text(encoding="utf-8").strip()
             st, h, b = http_get(port, url)
             got = b.decode("utf-8", errors="replace").strip()
-            assert st == 200, f"{name} ({url}) -> HTTP {st}"
-            assert h["content-type"].startswith("image/svg+xml"), h
-            assert h["access-control-allow-origin"] == "*"
-            assert h["cross-origin-resource-policy"] == "cross-origin"
-            assert "script-src 'none'" in h["content-security-policy"]
-            assert "immutable" in h["cache-control"]
-            assert "cdn-cache-control" in h and "cloudflare-cdn-cache-control" in h
+            if not (st == 200):
+                raise AssertionError(f"{name} ({url}) -> HTTP {st}")
+            if not (h["content-type"].startswith("image/svg+xml")):
+                raise AssertionError(h)
+            if not (h["access-control-allow-origin"] == "*"):
+                raise AssertionError
+            if not (h["cross-origin-resource-policy"] == "cross-origin"):
+                raise AssertionError
+            if not ("script-src 'none'" in h["content-security-policy"]):
+                raise AssertionError
+            if not ("immutable" in h["cache-control"]):
+                raise AssertionError
+            if not ("cdn-cache-control" in h and "cloudflare-cdn-cache-control" in h):
+                raise AssertionError
             if got == want:
                 exact += 1
                 equiv_1e14 += 1
@@ -172,39 +187,53 @@ def main() -> int:
 
         # 5. ETag & 304 Not Modified (exact, weak, wildcard, invalid ignored)
         st, h, b = http_get(port, "/badge/build-passing-brightgreen.svg")
-        assert st == 200
+        if not (st == 200):
+            raise AssertionError
         etag = h["etag"]
         st304, h304, b304 = http_get(port, "/badge/build-passing-brightgreen.svg", {"If-None-Match": etag})
-        assert st304 == 304 and b304 == b"" and h304["etag"] == etag
+        if not (st304 == 304 and b304 == b"" and h304["etag"] == etag):
+            raise AssertionError
         st304w, _, _ = http_get(port, "/badge/build-passing-brightgreen.svg", {"If-None-Match": f"W/{etag}"})
-        assert st304w == 304
+        if not (st304w == 304):
+            raise AssertionError
         st200bad, _, b200bad = http_get(port, "/badge/build-passing-brightgreen.svg", {"If-None-Match": "bad-etag"})
-        assert st200bad == 200 and len(b200bad) == len(b)
+        if not (st200bad == 200 and len(b200bad) == len(b)):
+            raise AssertionError
 
         # 6. Catalog, API negotiation, static assets, redirects, icons, hero, 404/unsupported
         st, h, b = http_get(port, "/api/v1/catalog")
         cat = json.loads(b.decode())
-        assert st == 200 and cat["brand_icons"] > 3000 and cat["skill_icons"] > 50, cat
+        if not (st == 200 and cat["brand_icons"] > 3000 and cat["skill_icons"] > 50):
+            raise AssertionError(cat)
 
         st, h, b = http_get(port, "/api", {"Accept": "application/json, text/html;q=0.1"})
-        assert st == 200 and "application/json" in h["content-type"] and h["vary"] == "Accept"
+        if not (st == 200 and "application/json" in h["content-type"] and h["vary"] == "Accept"):
+            raise AssertionError
         st, h, _ = http_get(port, "/api", {"Accept": "text/html"})
-        assert st == 302 and h["location"] == "/docs" and h["vary"] == "Accept"
+        if not (st == 302 and h["location"] == "/docs" and h["vary"] == "Accept"):
+            raise AssertionError
         st, h, _ = http_get(port, "/api", {"Accept": "text/html, application/json;q=0"})
-        assert st == 302 and h["location"] == "/docs"
+        if not (st == 302 and h["location"] == "/docs"):
+            raise AssertionError
         st, h, _ = http_get(port, "/privacy")
-        assert st == 301 and h["location"] == "/legal/privacy"
+        if not (st == 301 and h["location"] == "/legal/privacy"):
+            raise AssertionError
         st, h, _ = http_get(port, "/login")
-        assert st == 302 and h["location"] == "https://sylphx.com/login"
+        if not (st == 302 and h["location"] == "https://sylphx.com/login"):
+            raise AssertionError
 
         st, h, b = http_get(port, "/icons?i=js,ts,rust&theme=light&perline=3")
-        assert st == 200 and b"<svg" in b and b"<path" in b
+        if not (st == 200 and b"<svg" in b and b"<path" in b):
+            raise AssertionError
         st, h, b = http_get(port, "/api/v1/mark/hero?text=Mark&desc=Pure+Silex&theme=ocean&layout=left")
-        assert st == 200 and b"Pure Silex" in b and b"#04111E" in b
+        if not (st == 200 and b"Pure Silex" in b and b"#04111E" in b):
+            raise AssertionError
         st, h, b = http_get(port, "/api?type=waving&text=Hello&color=gradient")
-        assert st == 200 and b"Hello" in b and b"<path" in b
+        if not (st == 200 and b"Hello" in b and b"<path" in b):
+            raise AssertionError
         st, h, b = http_get(port, "/api/v1/mark/deploy?service=Edge")
-        assert st == 200 and b"Deploy on" in b and b"Edge" in b
+        if not (st == 200 and b"Deploy on" in b and b"Edge" in b):
+            raise AssertionError
 
         for route, ctype_pfx in [
             ("/", "text/html"),
@@ -216,25 +245,32 @@ def main() -> int:
             ("/favicon.svg", "image/svg+xml"),
         ]:
             st, h, b = http_get(port, route)
-            assert st == 200 and h["content-type"].startswith(ctype_pfx) and len(b) > 20, (route, st, h)
+            if not (st == 200 and h["content-type"].startswith(ctype_pfx) and len(b) > 20):
+                raise AssertionError((route, st, h))
 
         # Unknown badge family -> 200 unsupported SVG; unknown web path -> 404 HTML
         st, h, b = http_get(port, "/codecov/c/github/org/repo")
-        assert st == 200 and b"unsupported" in b and "max-age=300" in h["cache-control"]
+        if not (st == 200 and b"unsupported" in b and "max-age=300" in h["cache-control"]):
+            raise AssertionError
         st, h, b = http_get(port, "/missing-page-xyz")
-        assert st == 404 and "text/html" in h["content-type"]
+        if not (st == 404 and "text/html" in h["content-type"]):
+            raise AssertionError
 
         # 7. Anti-smuggling checks
         st, _, _ = http_raw(port, b"GET /health HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n")
-        assert st == 400, st
+        if not (st == 400):
+            raise AssertionError(st)
         st, _, _ = http_raw(port, b"GET /health HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello")
-        assert st == 400, st
+        if not (st == 400):
+            raise AssertionError(st)
         st, _, _ = http_raw(port, b"GET /../etc/passwd\\foo HTTP/1.1\r\nHost: x\r\n\r\n")
-        assert st == 400, st
+        if not (st == 400):
+            raise AssertionError(st)
 
         # 8. Live route per-client budget (LIVE_CLIENT_FETCHES_PER_MIN=3)
         live_bodies = [http_get(port, "/github/stars/SylphxAI/readme-mark")[2] for _ in range(4)]
-        assert b"requires craton::tls" in live_bodies[0] and b"rate limit" in live_bodies[3], live_bodies
+        if not (b"requires craton::tls" in live_bodies[0] and b"rate limit" in live_bodies[3]):
+            raise AssertionError(live_bodies)
 
         # 9. Read VmRSS before sustained keep-alive bench
         vmrss_kb = 0
@@ -281,7 +317,8 @@ def main() -> int:
         # 11. Graceful SIGTERM drain
         proc.send_signal(signal.SIGTERM)
         rc = proc.wait(timeout=5)
-        assert rc == 0, f"SIGTERM exit rc={rc}"
+        if not (rc == 0):
+            raise AssertionError(f"SIGTERM exit rc={rc}")
     finally:
         if proc.poll() is None:
             proc.kill()
