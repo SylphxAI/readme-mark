@@ -19,6 +19,7 @@ graceful_shutdown = 15
 [services.web]
 instance_type = "nano"
 port = 8787
+min_instances = 0
 # Serverless-first: dens STZ after public /health 200.
 watch_paths = [
   "src/**",
