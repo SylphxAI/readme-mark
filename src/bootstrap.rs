@@ -92,25 +92,24 @@ impl Config {
 
 /// Print CLI help/version and exit without binding (Docker prove step).
 pub fn maybe_print_cli_and_exit() -> bool {
-    if std::env::args()
-        .skip(1)
-        .any(|a| a == "--help" || a == "-h" || a == "-V" || a == "--version")
+    let mut args = std::env::args_os().skip(1);
+    let Some(arg) = args.next() else { return false };
+    if args.next().is_some() || !matches!(arg.to_str(), Some("--help" | "-h" | "-V" | "--version"))
     {
-        println!(
-            "Sylphx Mark {} (rev {})",
-            env!("CARGO_PKG_VERSION"),
-            build_revision()
-        );
-        println!("Usage: mark");
-        println!("  Serves README images: marks, badges, and live GitHub/npm cards.");
-        println!("  Env: PORT HOST PUBLIC_BASE_URL DEFAULT_CREDIT RUST_LOG");
-        println!("  LIVE_CLIENT_FETCHES_PER_MIN caps upstream loads per client (default 300).");
-        println!(
-            "  Optional: GITHUB_TOKEN or GITHUB_TOKENS (comma-separated) raise live rate limits."
-        );
-        return true;
+        eprintln!("Usage: mark [--help | --version]. Set HOST and PORT via the environment.");
+        std::process::exit(2);
     }
-    false
+    println!(
+        "Sylphx Mark {} (rev {})\n\
+         Usage: mark\n\
+         Serves README images: marks, badges, and live GitHub/npm cards.\n\
+         Env: PORT HOST PUBLIC_BASE_URL DEFAULT_CREDIT RUST_LOG\n\
+         LIVE_CLIENT_FETCHES_PER_MIN caps upstream loads per client (default 300).\n\
+         Optional: GITHUB_TOKEN or GITHUB_TOKENS (comma-separated) raise live rate limits.",
+        env!("CARGO_PKG_VERSION"),
+        build_revision()
+    );
+    true
 }
 
 pub fn init_tracing() {
