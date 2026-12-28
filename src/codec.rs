@@ -26,18 +26,10 @@ pub fn base64_standard(input: &[u8]) -> String {
         let b2 = chunk.get(2).copied().unwrap_or(0) as u64;
         let packed = rm_b64_pack24(b0, b1, b2);
         let pad = rm_b64_pad_needed(chunk.len() as u64);
-        out.push(rm_b64_std_char(rm_b64_sextet(packed, 0)) as u8 as char);
-        out.push(rm_b64_std_char(rm_b64_sextet(packed, 1)) as u8 as char);
-        out.push(if pad < 2 {
-            rm_b64_std_char(rm_b64_sextet(packed, 2)) as u8 as char
-        } else {
-            '='
-        });
-        out.push(if pad == 0 {
-            rm_b64_std_char(rm_b64_sextet(packed, 3)) as u8 as char
-        } else {
-            '='
-        });
+        for slot in 0..4 - pad {
+            out.push(rm_b64_std_char(rm_b64_sextet(packed, slot)) as u8 as char);
+        }
+        out.extend(std::iter::repeat_n('=', pad as usize));
     }
     out
 }
