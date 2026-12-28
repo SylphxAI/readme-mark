@@ -105,7 +105,7 @@ fn mb_write_logo(w: u64, b: u64, x_x100: u64, h: u64) {
     let kind = sx_mem_load_u64(b + 104);
     if kind == 0 { return; }
     let lw = sx_mem_load_u64(b + 112);
-    let y_x100 = (h * 100 - 1400) / 2;
+    let y_x100 = mk_distance(h * 100, 1400) / 2;
     if kind == 1 {
         wb_s(w, "<image x=\"".as_bytes()); wb_fixed2(w, x_x100);
         wb_s(w, "\" y=\"".as_bytes()); wb_fixed2(w, y_x100);
@@ -115,7 +115,7 @@ fn mb_write_logo(w: u64, b: u64, x_x100: u64, h: u64) {
         wb_s(w, "\"/>".as_bytes());
     } else if kind == 2 {
         let ep = sx_mem_load_u64(b + 120);
-        let gx_x100 = x_x100 + (lw * 100 - 1400) / 2;
+        let gx_x100 = x_x100 + mk_distance(lw * 100, 1400) / 2;
         wb_s(w, "<path transform=\"translate(".as_bytes());
         wb_fixed2(w, gx_x100);
         wb_b(w, 32);
@@ -137,7 +137,7 @@ fn mb_write_logo(w: u64, b: u64, x_x100: u64, h: u64) {
 }
 
 fn mb_write_ring(w: u64, x_x100: u64, cy_x100: u64, d: u64, frac_x10000: u64, bg_p: u64, bg_l: u64, social: u64) {
-    let r_x100 = (d * 100 - 200) / 2;
+    let r_x100 = mk_distance(d * 100, 200) / 2;
     let cx_x100 = x_x100 + d * 50;
     let light = mb_is_light_ink(bg_p, bg_l);
     wb_s(w, "<circle cx=\"".as_bytes()); wb_fixed2(w, cx_x100);
@@ -272,7 +272,7 @@ fn mb_compose_flat(ar: u64, w: u64, b: u64) {
     mb_write_text_group_open(w, st, mono);
     mb_write_logo(w, b, 500, h);
     if has_ring != 0 {
-        let rx = if msg_margin + 200 >= ring_d * 100 { msg_margin + 200 - ring_d * 100 } else { 0 };
+        let rx = mk_distance(msg_margin + 200, ring_d * 100);
         mb_write_ring(w, rx, h * 50, ring_d, ring_f, cp, cl, 0);
     }
     if ll > 0 {
@@ -337,7 +337,7 @@ fn mb_compose_ftb(ar: u64, w: u64, b: u64) {
     mb_write_text_group_open(w, MB_FOR_THE_BADGE, mono);
     mb_write_logo(w, b, 900, 28);
     if has_ring != 0 {
-        mb_write_ring(w, mmin_x - 300 - ring_d * 100, 1400, ring_d, ring_f, cp, cl, 0);
+        mb_write_ring(w, mk_distance(mmin_x, 300 + ring_d * 100), 1400, ring_d, ring_f, cp, cl, 0);
     }
     if has_label != 0 {
         let cx = lmin_x * 10 + label_tw * 5;

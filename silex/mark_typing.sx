@@ -146,9 +146,9 @@ fn mt_render(ar: u64, w: u64, qtbl: u64, qcnt: u64, raw_q_p: u64, raw_q_l: u64) 
         let mut st = mk_fnv1a_32(raw_q_p, raw_q_l);
         let mut i = lcnt;
         while i > 1 {
-            i = i - 1;
             st = (st * 1664525 + 1013904223) & 4294967295;
-            let j = st % (i + 1);
+            let j = st % i;
+            i = i - 1;
             let tp = sx_mem_load_u64(ltbl + i * 16); let tl = sx_mem_load_u64(ltbl + i * 16 + 8);
             let _ = sx_mem_store_u64(ltbl + i * 16, sx_mem_load_u64(ltbl + j * 16));
             let _ = sx_mem_store_u64(ltbl + i * 16 + 8, sx_mem_load_u64(ltbl + j * 16 + 8));

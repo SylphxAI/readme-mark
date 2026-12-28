@@ -63,13 +63,20 @@ fn mp_scan_css_row(row: &[u8], name_p: u64, name_l: u64, dst: u64) -> u64 {
                 let mut eq: u64 = 1;
                 let mut j: u64 = 0;
                 while j < name_l && eq == 1 {
-                    if (row[ks + j] as u64) != mk_ld_u8(name_p + j) { eq = 0; }
+                    let idx = ks + j;
+                    if idx >= row.len() { return 0; }
+                    if (row[idx] as u64) != mk_ld_u8(name_p + j) { eq = 0; }
                     j = j + 1;
                 }
                 if eq == 1 {
                     mk_st_u8(dst, 35);
                     let mut k: u64 = 0;
-                    while k < 6 { mk_st_u8(dst + 1 + k, row[vs + k] as u64); k = k + 1; }
+                    while k < 6 {
+                        let idx = vs + k;
+                        if idx >= row.len() { return 0; }
+                        mk_st_u8(dst + 1 + k, row[idx] as u64);
+                        k = k + 1;
+                    }
                     return 7;
                 }
             }
@@ -127,7 +134,7 @@ fn mp_parse_num1000(p: u64, n: u64, out_v: u64, out_pct: u64) -> u64 {
 }
 
 fn mp_clamp_byte(v_x1000: u64) -> u64 {
-    let r = (v_x1000 + 500) / 1000;
+    let r = mk_div_round(v_x1000, 1000);
     if r > 255 { 255 } else { r }
 }
 
@@ -192,7 +199,7 @@ fn mp_functional(ar: u64, p: u64, n: u64, dst: u64) -> u64 {
         let mut c: u64 = 0;
         while c < 3 {
             let v = sx_mem_load_u64(vals + c * 8);
-            let scaled = if sx_mem_load_u64(pcts + c * 8) != 0 { (v * 255) / 100 } else { v };
+            let scaled = if sx_mem_load_u64(pcts + c * 8) != 0 { if v >= 100000 { 255000 } else { (v * 255) / 100 } } else { v };
             let _ = sx_mem_store_u64(rgb + c * 8, mp_clamp_byte(scaled));
             c = c + 1;
         }
@@ -253,7 +260,7 @@ fn mp_brightness_x100(ptr: u64, len: u64) -> u64 {
     let g = (mc_hex_val(mk_ld_u8(ptr + off + 2)) << 4) | mc_hex_val(mk_ld_u8(ptr + off + 3));
     let b = (mc_hex_val(mk_ld_u8(ptr + off + 4)) << 4) | mc_hex_val(mk_ld_u8(ptr + off + 5));
     let y = r * 299 + g * 587 + b * 114;
-    (y + 1275) / 2550
+    mk_div_round(y, 2550)
 }
 
 // Resolve theme pack (incl. retired aliases) into 6 canonical hex slots at `out` (96 B):

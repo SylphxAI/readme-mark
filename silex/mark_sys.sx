@@ -455,12 +455,13 @@ fn mk_poll_listen(ar: u64, listen_fd: u64, sig_fd: u64, timeout_ms: u64) -> u64 
     let _ = sx_mem_store_u32(pfds, listen_fd);
     mk_st_u16_le(pfds + 4, MK_POLLIN);
     mk_st_u16_le(pfds + 6, 0);
-    let nfds = if sig_fd != MK_NEG1 {
+    let mut nfds: u64 = 1;
+    if sig_fd != MK_NEG1 {
         let _ = sx_mem_store_u32(pfds + 8, sig_fd);
         mk_st_u16_le(pfds + 12, MK_POLLIN);
         mk_st_u16_le(pfds + 14, 0);
-        2
-    } else { 1 };
+        nfds = 2;
+    }
     let rc = sx_syscall6(MK_NR_POLL, pfds, nfds, timeout_ms, 0, 0, 0);
     if sys_is_err(rc) || rc == 0 { return 0; }
     if sig_fd != MK_NEG1 && (mk_ld_u16_le(pfds + 14) & MK_POLLIN) != 0 { return 2; }
@@ -489,4 +490,9 @@ fn mk_accept(ar: u64, listen_fd: u64, out_ip: u64) -> u64 {
     let _ = sx_mem_store_u64(out_ip, ip);
     mk_tcp_setsockopt_int(ar, cfd, MK_IPPROTO_TCP, MK_TCP_NODELAY, 1);
     cfd
+}
+
+// Unsigned distances in pixels and byte offsets cannot be negative.
+fn mk_distance(end: u64, start: u64) -> u64 {
+    if end >= start { end - start } else { 0 }
 }
