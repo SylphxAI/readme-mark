@@ -178,7 +178,8 @@ fn mf_render_score(ar: u64, w: u64, qtbl: u64, qcnt: u64) {
     if has_val {
         let raw_v = sx_mem_load_u64(nb);
         let v = if raw_v > max_x100 { max_x100 } else { raw_v };
-        frac_x10000 = (v * 10000) / max_x100;
+        // mc_parse_fixed2 caps values below UINT64_MAX / 10000.
+        if v <= 1844674407370955 && max_x100 > 0 { frac_x10000 = (v * 10000) / max_x100; }
         def_cl = mf_score_grade_color(frac_x10000, def_c);
         wb_fixed2(mw, v);
         if max_x100 != 10000 { wb_b(mw, 47); wb_fixed2(mw, max_x100); }
@@ -285,7 +286,8 @@ fn mf_render_tiles(ar: u64, w: u64, qtbl: u64, qcnt: u64, ids_key_strip: u64) {
         return;
     }
     let cols = if cnt < perline { if cnt == 0 { 1 } else { cnt } } else { perline };
-    let rows = if cnt == 0 { 1 } else { (cnt + perline - 1) / perline };
+    if perline == 0 { return; }
+    let rows = 1 + mk_distance(cnt, 1) / perline;
     let cell: u64 = 48; let gap: u64 = 12;
     let width = cols * cell + (cols - 1) * gap;
     let height = rows * cell + (rows - 1) * gap;
@@ -349,6 +351,7 @@ fn mf_render_hero(ar: u64, w: u64, qtbl: u64, qcnt: u64, is_capsule: u64, is_pro
     }
     let is_left = if mc_qget(qtbl, qcnt, "layout".as_bytes(), vp, vl) == 1 && mk_eq_ci_s(sx_mem_load_u64(vp), sx_mem_load_u64(vl), "left".as_bytes()) == 1 { 1 } else { 0 };
     let is_mono = if mc_qget(qtbl, qcnt, "font".as_bytes(), vp, vl) == 1 && mk_eq_ci_s(sx_mem_load_u64(vp), sx_mem_load_u64(vl), "mono".as_bytes()) == 1 { 1 } else { 0 };
+    if height > 1200 { return; }
     mb_write_svg_open(w, width * 100, height);
     wb_s(w, "<defs><linearGradient id=\"bg\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"".as_bytes());
     wb_mem(w, th_buf, 7);

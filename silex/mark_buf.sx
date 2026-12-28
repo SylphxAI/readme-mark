@@ -37,7 +37,7 @@ fn wb_s(w: u64, s: &[u8]) {
     let take = if n + sl <= cap { sl } else { if n < cap { cap - n } else { 0 } };
     let dst = sx_mem_load_u64(w) + n;
     let mut i: u64 = 0;
-    while i < take {
+    while i < s.len() && i < take {
         mk_st_u8(dst + i, s[i] as u64);
         i = i + 1;
     }
@@ -86,7 +86,7 @@ fn wb_u64(w: u64, val: u64) {
     let mut i = cnt;
     while i > 0 {
         i = i - 1;
-        let ch = if i < 8 { (digits_lo >> (i * 8)) & 255 } else { (digits_hi >> ((i - 8) * 8)) & 255 };
+        let ch = if i < 8 { (digits_lo >> (i * 8)) & 255 } else { (digits_hi >> ((i & 7) * 8)) & 255 };
         wb_b(w, ch);
     }
 }
@@ -105,7 +105,7 @@ fn wb_hex64(w: u64, v: u64) {
     let mut i: u64 = 16;
     while i > 0 {
         i = i - 1;
-        wb_b(w, wb_hex_dig(v >> (i * 4)));
+        wb_b(w, wb_hex_dig(v >> ((i & 15) * 4)));
     }
 }
 
@@ -232,6 +232,7 @@ fn mk_fnv1a_64_ci(ptr: u64, len: u64) -> u64 {
 // Rounded integer div: round(num / den) for non-negative values.
 fn mk_div_round(num: u64, den: u64) -> u64 {
     if den == 0 { return 0; }
-    (num + (den / 2)) / den
+    let quotient = num / den;
+    if num % den > (den - 1) / 2 { quotient + 1 } else { quotient }
 }
 
