@@ -13,7 +13,7 @@
 pub(crate) fn split_badge_path(tail: &str) -> (String, String, Option<String>) {
     let tail = tail.strip_suffix(".svg").unwrap_or(tail);
     let mut segs = split_single_dashes(tail);
-    let decoded = |s: &str| escape_format(&percent_decode(s));
+    let decoded = |s: &str| escape_format(&crate::codec::percent_decode(s));
     match segs.len() {
         0 | 1 => (String::new(), decoded(tail), None),
         2 => (String::new(), decoded(&segs[0]), Some(decoded(&segs[1]))),
@@ -49,32 +49,18 @@ fn split_single_dashes(s: &str) -> Vec<String> {
     out
 }
 
-fn percent_decode(s: &str) -> String {
-    crate::codec::percent_decode(s)
-}
+include!("badge_escape.sx");
 
 /// shields `escapeFormat`: a run of `n` underscores becomes `n / 2`
 /// underscores plus a space when `n` is odd; then `--` becomes `-`.
 pub(crate) fn escape_format(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut run = 0usize;
-    let flush = |out: &mut String, run: &mut usize| {
-        out.extend(std::iter::repeat_n('_', *run / 2));
-        if *run % 2 == 1 {
-            out.push(' ');
-        }
-        *run = 0;
-    };
-    for c in s.chars() {
-        if c == '_' {
-            run += 1;
-        } else {
-            flush(&mut out, &mut run);
-            out.push(c);
-        }
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        let doubled = matches!(c, '-' | '_') && chars.next_if_eq(&c).is_some();
+        out.push(char::from_u32(badge_escape(c.into(), doubled) as u32).expect("valid scalar"));
     }
-    flush(&mut out, &mut run);
-    out.replace("--", "-")
+    out
 }
 
 /// Largest accepted logo data URI (shields logos are a few KB).

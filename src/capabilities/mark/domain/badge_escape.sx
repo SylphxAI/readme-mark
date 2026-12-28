@@ -1,0 +1,5 @@
+// Shields doubles literal hyphens and underscores; a lone underscore is a space.
+fn badge_escape(c: u64, doubled: bool) -> u64 {
+    if c == 95 && !doubled { return 32; }
+    c
+}
