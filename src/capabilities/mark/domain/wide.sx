@@ -1,0 +1,22 @@
+// East Asian wide and emoji blocks that receive one em.
+fn is_wide(cp: u64) -> bool {
+    if cp < 4352 { return false; }
+    if cp <= 4447 { return true; }
+    if cp < 11904 { return false; }
+    if cp <= 42191 { return true; }
+    if cp < 44032 { return false; }
+    if cp <= 55203 { return true; }
+    if cp < 63744 { return false; }
+    if cp <= 64255 { return true; }
+    if cp < 65072 { return false; }
+    if cp <= 65103 { return true; }
+    if cp < 65280 { return false; }
+    if cp <= 65376 { return true; }
+    if cp < 65504 { return false; }
+    if cp <= 65510 { return true; }
+    if cp < 127744 { return false; }
+    if cp <= 129791 { return true; }
+    if cp < 131072 { return false; }
+    if cp <= 262141 { return true; }
+    false
+}

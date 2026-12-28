@@ -49,7 +49,7 @@ impl Face {
             return 0.0;
         }
         let Some(table) = self.table() else {
-            return if is_wide(cp) {
+            return if is_wide(cp.into()) {
                 self.px()
             } else {
                 self.px() * 0.6
@@ -58,7 +58,7 @@ impl Face {
         let at = |c: char| table[c as usize - 0x20] as f64 / 100.0;
         match cp {
             0x20..=0xFF => table[cp as usize - 0x20] as f64 / 100.0,
-            _ if is_wide(cp) => self.px(),
+            _ if is_wide(cp.into()) => self.px(),
             _ if ch.is_uppercase() => at('N'),
             _ if ch.is_alphabetic() => at('n'),
             _ => at('m'),
@@ -72,19 +72,7 @@ impl Face {
     }
 }
 
-/// East Asian wide and emoji blocks: one em each.
-fn is_wide(cp: u32) -> bool {
-    matches!(cp,
-        0x1100..=0x115F
-        | 0x2E80..=0xA4CF
-        | 0xAC00..=0xD7A3
-        | 0xF900..=0xFAFF
-        | 0xFE30..=0xFE4F
-        | 0xFF00..=0xFF60
-        | 0xFFE0..=0xFFE6
-        | 0x1F300..=0x1FAFF
-        | 0x20000..=0x3FFFD)
-}
+include!("wide.sx");
 
 const VERDANA_11: [u16; 224] = [
     387, 433, 505, 900, 699, 1184, 799, 295, 500, 500, 699, 900, 400, 500, 400, 500, 699, 699, 699,
