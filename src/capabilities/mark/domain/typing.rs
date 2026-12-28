@@ -195,10 +195,7 @@ fn color(v: Option<&str>) -> Option<String> {
 }
 
 fn sanitize_font(v: &str) -> String {
-    v.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == ' ')
-        .take(80)
-        .collect()
+    super::text::font_name(v, 80)
 }
 
 fn valid_letter_spacing(v: &str) -> bool {

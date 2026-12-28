@@ -1,0 +1,10 @@
+// The font-family and typing renderers accept only ASCII letters, digits, spaces and hyphens.
+fn font_char(c: u64) -> bool {
+    if c == 32 || c == 45 { return true; }
+    if c < 48 { return false; }
+    if c <= 57 { return true; }
+    if c < 65 { return false; }
+    if c <= 90 { return true; }
+    if c < 97 { return false; }
+    c <= 122
+}
