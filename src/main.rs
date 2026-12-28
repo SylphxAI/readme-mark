@@ -3,10 +3,10 @@
 use mark::bootstrap::{self, Config};
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if bootstrap::maybe_print_cli_and_exit() {
-        return;
+        return Ok(());
     }
     bootstrap::init_tracing();
-    bootstrap::serve(Config::from_env()).await;
+    bootstrap::serve(Config::from_env()?).await
 }
