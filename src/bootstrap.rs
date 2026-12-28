@@ -56,23 +56,25 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn from_env() -> Self {
-        let port: u16 = std::env::var("PORT")
-            .ok()
+    pub fn from_env() -> Result<Self, &'static str> {
+        let port = std::env::var_os("PORT").unwrap_or_else(|| "8787".into());
+        let port = port
+            .to_str()
             .and_then(|p| p.parse().ok())
-            .unwrap_or(8787);
-        let host = std::env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
+            .ok_or("invalid PORT: expected 0..65535")?;
+        let host = std::env::var_os("HOST").unwrap_or_else(|| "0.0.0.0".into());
+        let host = host.into_string().map_err(|_| "invalid HOST")?;
         let default_credit = std::env::var("DEFAULT_CREDIT")
             .map(|v| matches!(v.as_str(), "1" | "true" | "yes" | "on"))
             .unwrap_or(false);
         let public_base =
             std::env::var("PUBLIC_BASE_URL").unwrap_or_else(|_| format!("http://{host}:{port}"));
-        Self {
+        Ok(Self {
             host,
             port,
             default_credit,
             public_base,
-        }
+        })
     }
 
     pub(crate) fn state(&self) -> Result<AppState, reqwest::Error> {
@@ -81,12 +83,6 @@ impl Config {
             public_base: self.public_base.clone(),
             live: Arc::new(LiveService::from_env()?),
         })
-    }
-
-    pub(crate) fn addr(&self) -> SocketAddr {
-        format!("{}:{}", self.host, self.port)
-            .parse()
-            .expect("invalid HOST:PORT")
     }
 }
 
@@ -120,18 +116,20 @@ pub fn init_tracing() {
 }
 
 /// Bind and serve the HTTP composition root.
-pub async fn serve(config: Config) {
-    let state = config.state().expect("build the live upstream HTTP client");
-    let addr = config.addr();
+pub async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    let addr: SocketAddr = format!("{}:{}", config.host, config.port)
+        .parse()
+        .map_err(|_| "invalid HOST:PORT")?;
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    let state = config.state()?;
     tracing::info!(
         "Sylphx Mark listening on {addr} (base={})",
         config.public_base
     );
-    let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     axum::serve(listener, app(state))
         .with_graceful_shutdown(shutdown_signal())
-        .await
-        .expect("serve");
+        .await?;
+    Ok(())
 }
 
 /// Drain in-flight requests on SIGTERM/SIGINT before exiting (rolling deploy).
