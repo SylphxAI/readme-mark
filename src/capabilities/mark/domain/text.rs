@@ -126,14 +126,7 @@ pub(crate) fn requested_family(raw: &str) -> String {
     ];
     let names: Vec<String> = raw
         .split(',')
-        .map(|n| {
-            n.chars()
-                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == ' ')
-                .take(60)
-                .collect::<String>()
-                .trim()
-                .to_string()
-        })
+        .map(|n| font_name(n, 60).trim().to_owned())
         .filter(|n| !n.is_empty())
         .take(8)
         .collect();
@@ -233,6 +226,15 @@ fn first_letter(s: &str) -> Option<char> {
 
 fn upcase(c: char) -> char {
     c.to_uppercase().next().unwrap_or(c)
+}
+
+include!("font_char.sx");
+
+pub(super) fn font_name(raw: &str, limit: usize) -> String {
+    raw.chars()
+        .filter(|c| font_char((*c).into()))
+        .take(limit)
+        .collect()
 }
 
 #[cfg(test)]
