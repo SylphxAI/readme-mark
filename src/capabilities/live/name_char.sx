@@ -1,0 +1,7 @@
+// GitHub repository names, npm tags and PyPI project names share this alphabet.
+fn name_char(c: u64) -> bool {
+    if c >= 48 && c <= 57 { return true; }
+    if c >= 65 && c <= 90 { return true; }
+    if c >= 97 && c <= 122 { return true; }
+    c == 45 || c == 46 || c == 95
+}

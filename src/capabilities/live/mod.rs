@@ -11,3 +11,9 @@ pub(crate) mod domain;
 pub(crate) mod interfaces;
 
 pub use application::LiveService;
+
+include!("name_char.sx");
+
+fn valid_name_char(c: char) -> bool {
+    name_char(c.into())
+}

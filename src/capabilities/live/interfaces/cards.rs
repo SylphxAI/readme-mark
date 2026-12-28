@@ -93,8 +93,7 @@ pub(crate) fn valid_repo(s: &str) -> bool {
     (1..=100).contains(&s.len())
         && s != "."
         && s != ".."
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && s.chars().all(super::super::valid_name_char)
 }
 
 fn list(v: &Option<String>) -> Vec<String> {
