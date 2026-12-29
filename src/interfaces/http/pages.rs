@@ -22,7 +22,7 @@ const RAW_LEGAL_TERMS: &str = include_str!("../../../templates/legal-terms.html"
 const RAW_LEGAL_AUP: &str = include_str!("../../../templates/legal-acceptable-use.html");
 const RAW_NOT_FOUND: &str = include_str!("../../../templates/404.html");
 
-const PAGE_CACHE_CONTROL: &str = "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400";
+const PAGE_CACHE_CONTROL: &str = "public, max-age=0, s-maxage=3600, stale-while-revalidate=86400";
 const PAGE_CDN_CACHE_CONTROL: &str = "public, max-age=3600, stale-while-revalidate=86400";
 const HTML_CONTENT_TYPE: HeaderValue = HeaderValue::from_static("text/html; charset=utf-8");
 const VARY_ACCEPT_ENCODING: HeaderValue = HeaderValue::from_static("Accept-Encoding");

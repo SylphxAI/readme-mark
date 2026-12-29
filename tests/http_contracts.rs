@@ -956,7 +956,7 @@ async fn static_html_pages_advertise_edge_cache_headers() {
         assert_eq!(status, StatusCode::OK, "{path}");
         let cc = headers["cache-control"].to_str().unwrap();
         assert_eq!(
-            cc, "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+            cc, "public, max-age=0, s-maxage=3600, stale-while-revalidate=86400",
             "{path}"
         );
         assert_eq!(
